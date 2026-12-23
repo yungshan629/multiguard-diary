@@ -154,6 +154,7 @@ const VET_SCHEMA = {
   },
 };
 const VET_RULES = `Keep the vet's meaning and level of certainty exactly: do not add causes, reassurance, warnings or advice of your own.
+The reader is a pet owner with no medical training. In "en" and "zh", replace jargon with everyday words and name the result it is about: "azotaemia" becomes "creatinine is raised" (腎臟相關數值 creatinine 偏高), "pre-renal" becomes "from dehydration rather than the kidneys themselves" (脫水造成，不是腎臟本身的問題), "diuresis" becomes "passing more urine" (尿量變多), "transcellular shifting" becomes "moving into the cells" (移到細胞裡). Give each finding its own sentence. Leave "original" untouched.
 Medical terms stand for results: erythrocytosis means RBC, HGB and HCT high; anaemia means them low; azotaemia means CREA and BUN, but list BUN only if it is named or out of range; hypophosphataemia means PHOS low; and so on. ${DATA_ONLY}`;
 
 const vetInfo = (o: any) => {

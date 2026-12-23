@@ -1,5 +1,6 @@
 import T from "./i18n.js";
 import { plot, s, strip } from "./chart.js";
+import { comment } from "./comment.js";
 
 const isApp = location.pathname.startsWith("/app"), root = document.getElementById("root");
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -158,7 +159,8 @@ function vetText() {
   for (const m of ["appetite", "activity"]) { const r = S.logs.filter((l) => l[m] != null && l.date > since); if (r.length) out.push(`${m === "appetite" ? "\n" : ""}${E["m_" + m]}, last 30 days: less than usual on ${r.filter((l) => l[m] <= 1).length} of ${r.length} recorded days${m === "appetite" ? `, almost nothing on ${r.filter((l) => l[m] === 0).length}` : ""}.`); }
   const signs = S.photo_signs.filter((x) => x.flagged); if (signs.length) out.push(`\nPhotos (AI comparison with an earlier photo, not validated): ${signs.map((x) => `${E["sign_" + x.sign].toLowerCase()} in ${x.hits} of ${x.of}`).join("; ")}.`);
   const ev = S.logs.filter((l) => l.date > since && (l.note || l.tags.length)).slice(-10); if (ev.length) out.push("\nOwner's notes, last 30 days:", ...ev.map((l) => `- ${D(l.date)}: ${[l.note, l.tags.map((x) => E["t_" + x].toLowerCase()).join(", ")].filter(Boolean).join(" / ")}`));
-  const r = S.reports.filter((x) => x.status === "confirmed")[0]; if (r) out.push(`\nLatest blood test: ${D(r.report_date)}${r.clinic ? ", " + r.clinic : ""}`, ...r.results.map((x) => `- ${x.name}: ${x.qualifier}${x.value} ${x.unit}${x.ref_low != null || x.ref_high != null ? ` (ref ${x.ref_low ?? ""}-${x.ref_high ?? ""})` : ""}${oor(x) ? " outside range" : ""}`));
+  const r = S.reports.filter((x) => x.status === "confirmed")[0], day = r ? S.reports.filter((x) => x.status === "confirmed" && x.report_date === r.report_date) : []; if (r) out.push(`\nLatest blood test: ${D(r.report_date)}${r.clinic ? ", " + r.clinic : ""}`, ...day.flatMap((x) => x.results).map((x) => `- ${x.name}: ${x.qualifier}${x.value} ${x.unit}${x.ref_low != null || x.ref_high != null ? ` (ref ${x.ref_low ?? ""}-${x.ref_high ?? ""})` : ""}${oor(x) ? " outside range" : ""}`));
+  const ask = labNotes()?.items.filter((i) => i.level !== "note") ?? []; if (ask.length) out.push("\nQuestions I would like to ask:", ...ask.map((i) => `- ${i.q}`));
   return out.join("\n");
 }
 function trendsView() {
@@ -206,6 +208,15 @@ async function sendReports(files) {
 }
 const nextReview = () => { reviewing = null; while (queue.length && !reviewing) { const id = queue.shift(); if (S.reports.some((r) => r.id === id && r.status === "draft")) reviewing = id; } };
 
+const labNotes = () => comment(S.reports.filter((r) => r.status === "confirmed"), { weightFalling: S.analysis.weight.status === "trend_down" });
+function notesView() {
+  const c = labNotes(); if (!c || !c.total) return null;
+  const days = Math.round((Date.parse(S.today) - Date.parse(c.date)) / 864e5);
+  return h("section", { className: "panel" }, h("h2", { className: "verdict" }, c.outside ? t.nt_some(c.outside, c.total) : t.nt_ok(c.total)), h("p", { className: "muted" }, t.nt_date(fmtFull(c.date), days)),
+    c.items.map((i) => h("div", { className: "note " + i.level }, h("p", {}, h("b", {}, i.values.map((x) => `${x.name} ${x.qualifier ?? ""}${x.value}${oor(x) > 0 ? " ▲" : oor(x) < 0 ? " ▼" : ""}`).join(lang === "zh" ? "、" : ", "))), i.level === "soon" && h("p", { className: "oor" }, "! ", t.nt_soon), h("p", {}, i[lang]))),
+    c.weight && h("p", {}, t.nt_weight), h("p", { className: "muted" }, t.nt_foot));
+}
+
 function labsView() {
   if (reviewing) return review(reviewing === "new" ? { id: "new", results: [] } : S.reports.find((r) => r.id === reviewing));
   const done = S.reports.filter((r) => r.status === "confirmed"), by = {};
@@ -221,6 +232,7 @@ function labsView() {
   file.disabled = !!labBusy; info.textContent = labBusy;
   file.addEventListener("change", () => file.files.length && sendReports([...file.files].slice(0, 12)));
   return [uploadBox, drafts.length > 0 && h("section", { className: "panel" }, h("h2", {}, t.draft), drafts.map((r) => h("div", { className: "actions report" }, h("span", {}, r.report_date ? fmtFull(r.report_date) : r.clinic || t.original), h("button", { className: "btn", onclick: () => { reviewing = r.id; render(); } }, t.review), h("button", { className: "btn danger", onclick: twice(() => api("DELETE", "reports/" + r.id)) }, t.remove)))),
+    notesView(),
     charts.length > 0 && h("section", { className: "panel" }, h("h2", {}, t.labTrends), h("p", { className: "muted" }, t.labHelp), h("div", { className: "multiples" }, charts)),
     h("section", { className: "panel" }, h("h2", {}, t.reports), done.length ? done.map((r) => h("details", { className: "report" }, h("summary", {}, [fmtFull(r.report_date), r.clinic].filter(Boolean).join(lang === "zh" ? "，" : ", ")), h("div", { className: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, [t.analyte, t.value, `${t.low} / ${t.high}`].map((x) => h("th", {}, x)))), h("tbody", {}, r.results.map((x) => h("tr", {}, h("td", {}, x.name), h("td", { className: oor(x) ? "oor" : "" }, `${oor(x) > 0 ? "▲ " : oor(x) < 0 ? "▼ " : ""}${x.qualifier}${x.value} ${x.unit}`), h("td", {}, `${x.ref_low ?? ""} – ${x.ref_high ?? ""}`)))))),
       r.auto && h("p", { className: "muted" }, t.autoNote), !S.demo && h("div", { className: "actions" }, r.has_file && h("a", { href: "/api/files/report/" + r.id, target: "_blank", rel: "noopener" }, t.original), h("button", { className: "link", onclick: () => { reviewing = r.id; render(); scrollTo(0, 0); } }, t.edit), h("button", { className: "btn danger", onclick: twice(() => api("DELETE", "reports/" + r.id)) }, t.remove)))) : h("p", { className: "muted" }, t.noReports))];

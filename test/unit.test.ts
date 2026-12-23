@@ -6,6 +6,8 @@ import { cleanLab, doubts, normUnit } from "../src/labs.ts";
 import { analyseLogs } from "../src/state.ts";
 import { demoState } from "../src/demo.ts";
 import T from "../public/i18n.js";
+// @ts-ignore plain JavaScript module
+import { comment } from "../public/comment.js";
 
 for (const c of JSON.parse(readFileSync(new URL("./golden.json", import.meta.url), "utf8")))
   test(`detector matches Python: ${c.kind} ${c.name}`, () => {
@@ -58,4 +60,22 @@ test("only results in doubt need a person", () => {
   assert.deepEqual(doubts(a, a, { CREA: 150 }), { perRow: [[], ["outside"], []], missed: [] });
   const b = [r("Creatinine", 153, "μmol/L", 71, 212), a[1], r("ALT", 30, "U/L")];
   assert.deepEqual(doubts(a, b, { K: 1.9 }), { perRow: [["disagree"], ["outside"], ["disagree", "jump"]], missed: ["ALT"] });
+});
+const rep = (report_date: string, rows: [string, number, string, number | null, number | null][], clinic = "A") => ({ report_date, clinic, results: rows.map(([name, value, unit, lo, hi]) => lab({ name, value, unit, ref_low: lo, ref_high: hi })) });
+test("blood-test notes group related values and rank them", () => {
+  const c = comment([rep("2026-12-08", [["RBC", 11.4, "x1012/L", 5, 10], ["Haemoglobin", 184, "g/L", 80, 150], ["Haematocrit", 0.62, "L/L", 0.24, 0.45], ["WBC", 7.2, "x109/L", 5.5, 19.5]]), rep("2026-12-08", [["Potassium", 3.4, "mmol/L", 3.5, 5.8]])]);
+  assert.equal(c.outside, 4); assert.equal(c.total, 5);
+  assert.deepEqual(c.items.map((i: any) => [i.level, i.values.length]), [["soon", 3], ["ask", 1]]);
+  assert.match(c.items[0].zh, /脫水/); assert.match(c.items[0].q, /0\.62 L\/L \(ref 0\.24-0\.45\)/);
+});
+test("notes: normal results, lone BUN, in-range drift across clinics", () => {
+  const base: any = ["Creatinine", 150, "umol/L", 71, 212];
+  assert.deepEqual(comment([rep("2026-07-22", [base])]).items, []);
+  assert.match(comment([rep("2026-07-22", [base, ["BUN", 14, "mmol/L", 5.7, 12.9]])]).items[0].en, /creatinine is not/);
+  const d = comment([rep("2026-07-22", [["Creatinine", 200, "umol/L", 71, 212]]), rep("2026-02-02", [["Creatinine", 1.7, "mg/dL", 0.8, 2.4]], "B")]);
+  assert.equal(d.outside, 0); assert.equal(d.items[0].level, "note"); assert.match(d.items[0].en, /\+33%.*different clinics/);
+  assert.equal(comment([]), null);
+});
+test("a reticulocyte percentage is not mixed with the absolute count", () => {
+  assert.equal(lab({ name: "Absolute Retic", value: 11.4, unit: "x109/L" })!.code, "RETIC"); assert.equal(lab({ code: "RETIC", name: "Retic", value: 0.4, unit: "%" })!.code, "OTHER");
 });

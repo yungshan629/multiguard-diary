@@ -29,6 +29,7 @@ The app uses a more sensitive threshold. It notices a 0.5% weekly loss after a m
 - **Voice fills the form; a person saves it.** Speech becomes a transcript and suggested answers. Nothing is stored until the owner confirms, and the recording is never kept.
 - **No calories.** Estimating them from a photo is unreliable, and weight already shows the outcome. Bowl photos are used only to judge how much was left.
 - **People check only the lab values in doubt.** Each report is read twice, by two models and in different orders. It is saved without review only when both readings match and no result has an unknown unit, an implausible size, a contradictory high/low flag, a value outside the printed range, or a two-fold change since the last test. Two readings can still share a mistake, so the original file, the first reading and an automatic-save mark are kept for measuring the error rate. mg/dL and SI reports become comparable.
+- **Blood-test notes are written rules, not generated text.** `public/comment.js` groups related values (for example high red cells with high protein), gives common explanations including harmless ones, and drafts questions for the vet in English. The same numbers always give the same note, and each rule can be reviewed.
 - **Missing is not normal.** Days without a record are skipped, never counted as fine.
 - **"Than usual" can drift.** Owners get used to a new normal, which is why weight and photos use a fixed reference and are shown separately.
 
@@ -40,6 +41,7 @@ The app uses a more sensitive threshold. It notices a 0.5% weekly loss after a m
 | `analysis/simulate.py` | Comparison of rules, writes the figure and `results.json` |
 | `src/detector.ts` | Port used by the Worker, checked against Python via `test/golden.json` |
 | `src/labs.ts` | Unit conversion and misread checks |
+| `public/comment.js` | Rules behind the blood-test notes |
 | `src/files.ts` | File storage in D1 or R2 |
 | `src/index.ts` | API and daily job |
 | `public/` | Interface, no build step or framework |

@@ -46,7 +46,7 @@ export function demoState(today: string) {
   return {
     demo: true, today, settings, logs, ai: false,
     photos, photo_signs: photoSigns([...photos].reverse().flatMap((p) => (p.comparison ? [p.comparison] : []))),
-    reports: [rep(12, "Harbour Vets (invented)", si(188, 12.1, 1.52, 4.0, 41)), rep(118, "Harbour Vets (invented)", si(171, 11.0, 1.44, 4.3, 38)), rep(260, "Clinic A (invented)", old(1.8, 29, 4.3, 4.4, 36)), rep(410, "Clinic A (invented)", old(1.7, 28, 4.1, 4.5, 40))],
+    reports: [rep(12, "Harbour Vets (invented)", si(224, 13.8, 1.61, 3.4, 41)), rep(118, "Harbour Vets (invented)", si(171, 11.0, 1.44, 4.3, 38)), rep(260, "Clinic A (invented)", old(1.8, 29, 4.3, 4.4, 36)), rep(410, "Clinic A (invented)", old(1.7, 28, 4.1, 4.5, 40))],
     analysis: analyseLogs(logs, settings),
   };
 }

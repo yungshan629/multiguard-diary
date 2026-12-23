@@ -53,7 +53,7 @@ try:
         wide = lambda: pg.evaluate("document.documentElement.scrollWidth - innerWidth")
         # public demo
         pg.goto(BASE + "/"); pg.wait_for_selector("figure svg"); ok("drifting down" in pg.inner_text("main"), "demo shows the detected decline"); shot("demo-trends"); ok(wide() <= 0, "demo fits a phone")
-        pg.click("nav button:nth-child(2)"); pg.wait_for_selector(".multiples svg"); shot("demo-labs"); ok(wide() <= 0, "labs fit a phone")
+        pg.click("nav button:nth-child(2)"); pg.wait_for_selector(".multiples svg"); ok("outside the range" in pg.inner_text("main") and "Kidney-related" in pg.inner_text("main"), "blood-test notes shown"); shot("demo-labs"); ok(wide() <= 0, "labs fit a phone")
         pg.click("nav button:nth-child(3)"); shot("demo-method")
         # private side is closed
         api = lambda m, u, **k: ctx.request.fetch(BASE + u, method=m, headers={"origin": BASE, **k.pop("headers", {})}, **k)
@@ -116,7 +116,7 @@ try:
         for i, ago in enumerate([100, 99, 98] + list(range(91, 0, -7))): api("PUT", f"/api/logs/{t0 - dt.timedelta(days=ago)}", data={"weight_kg": round(4.4 + [.03, -.04, .01, .05, -.02][i % 5] - max(0, i - 6) * .03, 2)})
         a = api("GET", "/api/state").json()["analysis"]["weight"]; ok(a["status"] == "trend_down", "decline detected from " + str(a["onset_date"]))
         urllib.request.urlopen(BASE + "/cdn-cgi/handler/scheduled").read(); ex = api("GET", "/api/export").json(); ok(len(ex["alerts"]) >= 1, "alert history kept, export works")
-        api("PUT", "/api/settings", data={"cat_name": "測試貓", "ref_weight": "4.4", "scale": "pet"}); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(2)"); pg.wait_for_selector("figure svg"); shot("app-trends"); ok("給獸醫的摘要" in pg.inner_text("main"), "vet summary shown"); pg.click("nav button:nth-child(4)"); shot("app-settings"); ok(wide() <= 0, "settings fit a phone")
+        api("PUT", "/api/settings", data={"cat_name": "測試貓", "ref_weight": "4.4", "scale": "pet"}); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(2)"); pg.wait_for_selector("figure svg"); shot("app-trends"); ok("給獸醫的摘要" in pg.inner_text("main") and "Questions I would like to ask" in pg.inner_text("main"), "vet summary with questions"); pg.click("nav button:nth-child(4)"); shot("app-settings"); ok(wide() <= 0, "settings fit a phone")
         pg.set_viewport_size({"width": 1200, "height": 900}); pg.emulate_media(color_scheme="dark"); pg.goto(BASE + "/demo"); pg.wait_for_selector("figure svg"); f = pg.locator("figure svg").first.bounding_box(); pg.mouse.move(f["x"] + f["width"] * .7, f["y"] + 100); shot("demo-desktop-dark", False)
         pg.goto(BASE + "/app"); pg.wait_for_selector("nav"); pg.click(".top .link:last-child"); pg.wait_for_selector("#pc"); ok(api("GET", "/api/state").status == 401, "sign out")
         codes = [api("POST", "/api/login", data={"passcode": "no"}).status for _ in range(9)]; ok(codes[-1] == 429, "repeated guesses are blocked")

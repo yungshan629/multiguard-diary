@@ -32,6 +32,7 @@ export const ANALYTES: Record<string, Analyte> = {
   HGB: { si: "g/L", factors: gl, plausible: [15, 250], aliases: ["haemoglobin", "hemoglobin", "hb"] },
   RBC: { si: "10¹²/L", factors: { "10^12/l": 1, "x10^12/l": 1, "10^6/ul": 1, "x10^6/ul": 1, "m/ul": 1 }, plausible: [0.5, 18], aliases: ["red blood cells"] },
   WBC: { si: "10⁹/L", factors: cells, plausible: [0.1, 200], aliases: ["white blood cells"] },
+  RETIC: { si: "10⁹/L", factors: cells, plausible: [0, 1500], aliases: ["absolute retic", "abs retic", "absolute reticulocytes", "reticulocytes absolute", "reticulocyte count"] },
   PLT: { si: "10⁹/L", factors: cells, plausible: [1, 2000], aliases: ["platelets"] },
 };
 export const CODES = [...Object.keys(ANALYTES), "OTHER"];
@@ -64,7 +65,8 @@ const str = (x: unknown, max: number) => (typeof x === "string" ? x : "").trim()
 export function cleanLab(raw: Record<string, unknown>): LabRow | null {
   const value = num(raw.value), name = str(raw.name, 60);
   if (value === null || value < 0 || !name) return null;
-  const code = toCode(str(raw.code, 10).toUpperCase(), name), unit = str(raw.unit, 20);
+  const unit = str(raw.unit, 20), found = toCode(str(raw.code, 10).toUpperCase(), name);
+  const code = found === "RETIC" && normUnit(unit) === "%" ? "OTHER" : found; // a percentage is a different measure
   const ref_low = num(raw.ref_low), ref_high = num(raw.ref_high);
   const q = str(raw.qualifier, 1), flag = str(raw.flag, 10).toLowerCase();
   const a = ANALYTES[code], f = a?.factors[normUnit(unit)];

@@ -3,7 +3,8 @@ import { plot, s, strip } from "./chart.js";
 
 const isApp = location.pathname.startsWith("/app"), root = document.getElementById("root");
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
-let lang = store.get("mg_lang") ?? (isApp ? "zh" : "en"), t = T[lang], S = null, tab = isApp ? "log" : "trends", range = isApp ? 90 : 0, showRolling = !isApp, logDate = null, reviewing = null, draft = null, busy = "", rec = null;
+let lang = store.get("mg_lang") ?? (isApp ? "zh" : "en"), t = T[lang], S = null, tab = isApp ? "log" : "trends", range = isApp ? 90 : 0, showRolling = !isApp, logDate = null, reviewing = null, draft = null, busy = "", rec = null, labBusy = "", queue = [];
+const dateHint = new Map();
 
 const h = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -170,9 +171,9 @@ function trendsView() {
 const oor = (r) => (r.ref_high != null && r.value > r.ref_high ? 1 : r.ref_low != null && r.value < r.ref_low ? -1 : 0);
 const blank = () => ({ code: "OTHER", name: "", qualifier: "", value: "", unit: "", ref_low: null, ref_high: null, warnings: [] });
 function review(rep) {
-  const rows = rep.results.length ? rep.results.map((r) => ({ ...r })) : [blank()], date = h("input", { id: "rd", type: "date", required: true, max: S.today, value: rep.report_date ?? "" }), clinic = h("input", { id: "rc", value: rep.clinic ?? "", maxLength: 100 }), list = h("div");
+  const hint = dateHint.get(rep.id), rows = rep.results.length ? rep.results.map((r) => ({ ...r })) : [blank()], date = h("input", { id: "rd", type: "date", required: true, max: S.today, value: rep.report_date ?? hint ?? "" }), clinic = h("input", { id: "rc", value: rep.clinic ?? "", maxLength: 100 }), list = h("div");
   const field = (r, k, label, cls, numeric) => { const id = crypto.randomUUID(); return h("div", { className: cls }, h("label", { htmlFor: id }, label), h("input", { id, value: (k === "value" ? r.qualifier ?? "" : "") + (r[k] ?? ""), inputMode: numeric ? "decimal" : "text", autocomplete: "off", oninput: (e) => { r[k] = e.target.value; } })); };
-  const some = rep.id !== "new" && !rep.error && !rep.unverified && rows.some((r) => r.warnings?.length);
+  const some = rep.id !== "new" && rep.status === "draft" && !rep.error && !rep.unverified;
   const one = (r) => h("div", { className: "result" + (r.warnings?.length ? " warned" : "") }, field(r, "name", t.analyte, "wide"), field(r, "value", t.value, "", true), field(r, "unit", t.unit, ""), field(r, "ref_low", t.low, "", true), field(r, "ref_high", t.high, "", true),
     h("div", {}, h("button", { type: "button", className: "btn danger", onclick: () => { rows.splice(rows.indexOf(r), 1); paint(); } }, t.remove)), r.warnings?.map((w) => h("p", { className: "warning full" }, "⚠ ", t["w_" + w])));
   // Only results in doubt are laid out; the rest stay one tap away. Rows added by hand are always shown.
@@ -180,26 +181,45 @@ function review(rep) {
   paint();
   const parse = (r) => { const m = String(r.value).trim().match(/^([<>]?)\s*(.*)$/), typed = typeof r.value === "string"; return { ...r, code: rep.results.find((o) => o.name === r.name)?.code ?? "", flag: "", qualifier: typed ? m[1] : r.qualifier, value: m[2] }; };
   const src = `/api/files/report/${rep.id}`;
-  return h("form", { className: "panel", onsubmit: act(async () => { await api("PUT", "reports/" + rep.id, { report_date: date.value, clinic: clinic.value, results: rows.filter((r) => r.name || r.value !== "").map(parse) }); reviewing = null; }) },
-    h("h2", {}, rep.id === "new" ? t.manual : t.check), rep.error && h("div", { className: "state soft_check" }, h("span", {}, t.aiFail + err(rep.error) + " " + t.typeIn)), rep.error && rep.has_file && S.ai && h("button", { type: "button", className: "btn", onclick: act(async (b) => { b.textContent = t.uploading; const r = await api("POST", "reports/" + rep.id); if (r.error) return err(r.error); if (r.auto_saved) { reviewing = null; return t.autoSaved; } return t.rereadDone; }) }, t.reread), rep.id !== "new" && !rep.error && h("p", { className: "muted" }, some ? t.checkSome : t.checkHelp), rep.unverified && !rep.error && h("p", { className: "warning" }, "⚠ ", t.unverified), rep.missed?.length > 0 && h("p", { className: "warning" }, "⚠ ", t.missed(rep.missed.join(lang === "zh" ? "、" : ", "))), rep.id !== "new" && !rep.error && !rep.report_date && h("p", { className: "warning" }, "⚠ ", t.noDate), rep.has_file && h("a", { href: src, target: "_blank", rel: "noopener" }, t.fullsize),
+  return h("form", { className: "panel", onsubmit: act(async () => { await api("PUT", "reports/" + rep.id, { report_date: date.value, clinic: clinic.value, results: rows.filter((r) => r.name || r.value !== "").map(parse) }); nextReview(); scrollTo(0, 0); }) },
+    h("h2", {}, rep.id === "new" ? t.manual : t.check, queue.length > 0 && h("span", { className: "muted" }, "  " + t.moreAfter(queue.length))), rep.error && h("div", { className: "state soft_check" }, h("span", {}, t.aiFail + err(rep.error) + " " + t.typeIn)), rep.error && rep.has_file && S.ai && h("button", { type: "button", className: "btn", onclick: act(async (b) => { b.textContent = t.uploading; const r = await api("POST", "reports/" + rep.id); if (r.error) return err(r.error); if (r.auto_saved) { nextReview(); return t.autoSaved; } return t.rereadDone; }) }, t.reread), rep.id !== "new" && !rep.error && h("p", { className: "muted" }, some && rows.some((r) => r.warnings?.length) ? t.checkSome : some ? t.checkRest : t.checkHelp), rep.unverified && !rep.error && h("p", { className: "warning" }, "⚠ ", t.unverified), rep.missed?.length > 0 && h("p", { className: "warning" }, "⚠ ", t.missed(rep.missed.join(lang === "zh" ? "、" : ", "))), rep.id !== "new" && !rep.error && !rep.report_date && h("p", { className: "warning" }, "⚠ ", hint ? t.dateHint(fmtFull(hint)) : t.noDate), rep.has_file && h("a", { href: src, target: "_blank", rel: "noopener" }, t.fullsize),
     h("div", { className: "row" }, h("div", {}, h("label", { htmlFor: "rd" }, t.reportDate), date), h("div", {}, h("label", { htmlFor: "rc" }, t.clinic), clinic)), list,
-    h("div", { className: "actions" }, h("button", { type: "button", className: "btn alt", onclick: () => { rows.push({ ...blank(), added: true }); paint(); } }, t.addRow), h("button", { className: "btn" }, t.confirm), h("button", { type: "button", className: "link", onclick: () => { reviewing = null; render(); } }, t.later)));
+    h("div", { className: "actions" }, h("button", { type: "button", className: "btn alt", onclick: () => { rows.push({ ...blank(), added: true }); paint(); } }, t.addRow), h("button", { className: "btn" }, t.confirm), h("button", { type: "button", className: "link", onclick: () => { nextReview(); render(); scrollTo(0, 0); } }, t.later)));
 }
+/** Files go one at a time: the free AI quota is small, and one failure must not lose the others. */
+async function sendReports(files) {
+  const ids = [], again = new Set(), n = { saved: 0, dup: 0 }, bad = [];
+  for (const [i, f] of files.entries()) {
+    labBusy = files.length > 1 ? t.uploadingN(i + 1, files.length) : t.uploading; if (tab === "labs" && !reviewing) render();
+    try {
+      const pdf = f.type === "application/pdf", r = await api("POST", "reports", pdf ? f : await shrink(f, 2400, 0.9), pdf ? "application/pdf" : "image/jpeg");
+      ids.push(r.id); if (r.duplicate) { n.dup++; again.add(r.id); } else if (r.auto_saved) n.saved++;
+    } catch (x) { bad.push(`${f.name}: ${err(x.message)}`); if (x.message === "signed_out") break; }
+  }
+  labBusy = ""; try { await load(); } catch { return; }
+  const mine = S.reports.filter((r) => ids.includes(r.id)), datesOf = (rs) => [...new Set(rs.map((r) => r.report_date).filter(Boolean))], fresh = datesOf(mine.filter((r) => !again.has(r.id))), dates = fresh.length ? fresh : datesOf(mine);
+  queue = mine.filter((r) => r.status === "draft").map((r) => r.id);
+  // Later pages often carry no date. Suggest the one shared by the rest of the batch, but let a person agree to it.
+  if (dates.length === 1) for (const r of mine) if (r.status === "draft" && !r.report_date) dateHint.set(r.id, dates[0]);
+  const waiting = queue.length; if (tab === "labs" && !reviewing) { reviewing = queue.shift() ?? null; scrollTo(0, 0); }
+  render(); toast(bad.length ? bad.join("\n") : files.length === 1 ? (n.dup ? t.dup : n.saved ? t.autoSaved : t.rereadDone) : t.batchDone(n.saved, waiting, n.dup), bad.length ? 12000 : 7000);
+}
+const nextReview = () => { reviewing = null; while (queue.length && !reviewing) { const id = queue.shift(); if (S.reports.some((r) => r.id === id && r.status === "draft")) reviewing = id; } };
+
 function labsView() {
   if (reviewing) return review(reviewing === "new" ? { id: "new", results: [] } : S.reports.find((r) => r.id === reviewing));
   const done = S.reports.filter((r) => r.status === "confirmed"), by = {};
-  for (const r of [...done].reverse()) for (const x of r.results) if (x.code !== "OTHER" && x.value_si != null) (by[x.code] ??= []).push({ ...x, d: r.report_date, clinic: r.clinic });
+  for (const r of [...done].reverse()) for (const x of r.results) if (x.code !== "OTHER" && x.value_si != null && !by[x.code]?.some((o) => o.d === r.report_date && o.value_si === x.value_si)) (by[x.code] ??= []).push({ ...x, d: r.report_date, clinic: r.clinic });
   const n = (v) => +v.toPrecision(3);
   const charts = Object.entries(by).map(([code, xs]) => {
     const last = xs.at(-1), prev = xs.at(-2), out = oor(last), ch = prev && ((last.value_si - prev.value_si) / prev.value_si) * 100;
     const area = xs.filter((x) => x.ref_low_si != null && x.ref_high_si != null).map((x) => ({ d: x.d, lo: x.ref_low_si, hi: x.ref_high_si }));
     return h("div", {}, h("h3", {}, code), h("p", {}, h("b", { className: out ? "oor" : "" }, `${last.qualifier}${n(last.value_si)} ${last.unit_si}`), prev && h("span", { className: "muted" }, "  " + t.vsPrev(`${ch >= 0 ? "+" : "−"}${Math.abs(ch).toFixed(0)}%`))), out !== 0 && h("p", { className: "oor" }, (out > 0 ? "▲ " : "▼ ") + t.outside),
       xs.length > 1 && plot({ pts: xs.map((x) => ({ d: x.d, v: x.value_si, out: oor(x) !== 0, tip: `${fmtFull(x.d)}\n${x.qualifier}${n(x.value_si)} ${x.unit_si}${x.unit !== x.unit_si ? `\n(${x.value} ${x.unit})` : ""}\n${x.clinic}` })), area, dots: true, H: 150, fmtDate, label: `${code} ${last.unit_si}` })); });
-  const drafts = S.reports.filter((r) => r.status === "draft"), file = h("input", { id: "rf", type: "file", accept: "application/pdf,image/*" }), info = h("p", { className: "muted", role: "status" });
+  const drafts = S.reports.filter((r) => r.status === "draft"), file = h("input", { id: "rf", type: "file", accept: "application/pdf,image/*", multiple: true }), info = h("p", { className: "muted", role: "status" });
   const uploadBox = !S.demo && h("section", { className: "panel" }, h("h2", {}, t.uploadTitle), h("p", {}, S.ai ? t.uploadHelp : t.noAi), h("label", { htmlFor: "rf" }, t.upload), file, info, h("button", { className: "link", onclick: () => { reviewing = "new"; render(); } }, t.manual));
-  file.addEventListener("change", async () => { const f = file.files[0]; if (!f) return; file.disabled = true; info.textContent = t.uploading;
-    try { const pdf = f.type === "application/pdf", r = await api("POST", "reports", pdf ? f : await shrink(f, 2400, 0.9), pdf ? "application/pdf" : "image/jpeg"); await load(); if (r.duplicate) toast(t.dup); if (r.auto_saved) toast(t.autoSaved, 6000); if (S.reports.find((x) => x.id === r.id)?.status === "draft") reviewing = r.id; render(); scrollTo(0, 0); }
-    catch (x) { info.textContent = err(x.message); file.disabled = false; file.value = ""; } });
+  file.disabled = !!labBusy; info.textContent = labBusy;
+  file.addEventListener("change", () => file.files.length && sendReports([...file.files].slice(0, 12)));
   return [uploadBox, drafts.length > 0 && h("section", { className: "panel" }, h("h2", {}, t.draft), drafts.map((r) => h("div", { className: "actions report" }, h("span", {}, r.report_date ? fmtFull(r.report_date) : r.clinic || t.original), h("button", { className: "btn", onclick: () => { reviewing = r.id; render(); } }, t.review), h("button", { className: "btn danger", onclick: twice(() => api("DELETE", "reports/" + r.id)) }, t.remove)))),
     charts.length > 0 && h("section", { className: "panel" }, h("h2", {}, t.labTrends), h("p", { className: "muted" }, t.labHelp), h("div", { className: "multiples" }, charts)),
     h("section", { className: "panel" }, h("h2", {}, t.reports), done.length ? done.map((r) => h("details", { className: "report" }, h("summary", {}, [fmtFull(r.report_date), r.clinic].filter(Boolean).join(lang === "zh" ? "，" : ", ")), h("div", { className: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, [t.analyte, t.value, `${t.low} / ${t.high}`].map((x) => h("th", {}, x)))), h("tbody", {}, r.results.map((x) => h("tr", {}, h("td", {}, x.name), h("td", { className: oor(x) ? "oor" : "" }, `${oor(x) > 0 ? "▲ " : oor(x) < 0 ? "▼ " : ""}${x.qualifier}${x.value} ${x.unit}`), h("td", {}, `${x.ref_low ?? ""} – ${x.ref_high ?? ""}`)))))),

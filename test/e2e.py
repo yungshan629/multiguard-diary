@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).parent.parent; OUT = pathlib.Path(os.environ.get("SHOTS", tempfile.mkdtemp())); OUT.mkdir(exist_ok=True, parents=True)
 PORT, BASE, PASS = 8791, "http://localhost:8791", "test-passcode-123"
-seen, mode = [], {"fail": False, "models": set(), "new": None, "lab": None, "second": None, "order": set()}
+seen, mode = [], {"fail": False, "models": set(), "new": None, "lab": None, "pages": None, "second": None, "order": set()}
 VOICE = dict(transcript="今天吃得比較少，早上吐了一次。", appetite="less", activity="not_mentioned", tags=["vomiting", "made_up"])
 LAB = {"is_lab_report": True, "report_date": "2026-07-22", "clinic": "Test Vets", "results": [
   dict(code="CREA", name="CREA", qualifier="", value=158, unit="umol/L", ref_low=71, ref_high=212, flag="normal"),
@@ -22,7 +22,8 @@ class Stub(BaseHTTPRequestHandler):
         if mode["fail"] == "main" and "3.8" in self.path: self.send_response(503); self.end_headers(); return
         if mode["fail"] is True: self.send_response(503); self.end_headers(); return
         p = b["generationConfig"]["responseFormat"]["text"]["schema"]["properties"]; imgs = [x["inlineData"]["data"] for x in b["contents"][0]["parts"] if "inlineData" in x]
-        if "results" in p: o = mode["lab"] or LAB; o = mode["second"] if mode["second"] and "last row" in b["contents"][0]["parts"][0]["text"] else o
+        if "results" in p and mode["pages"]: o = mode["pages"][int(base64.b64decode(imgs[0])[-1:])]
+        elif "results" in p: o = mode["lab"] or LAB; o = mode["second"] if mode["second"] and "last row" in b["contents"][0]["parts"][0]["text"] else o
         elif "transcript" in p: o = VOICE
         elif "left" in p: o = dict(food_visible=True, left="half" if len(imgs) > 1 else "unclear", description="碗裡還有食物。")
         elif "thinner" in p:
@@ -103,6 +104,13 @@ try:
         mode["lab"] = mode["second"] = None; [api("DELETE", "/api/reports/" + q["id"]) for q in (c, e, f)]
         mode["fail"] = True; g = post(5); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.click("text=核對數值"); shot("app-ai-busy"); mode["fail"] = "main"; pg.click("text=重新讀取"); pg.locator(".result:visible").nth(1).wait_for(timeout=20000)
         ok("小數點" in pg.inner_text("main"), "stored report read again, backup model covers an outage"); mode["fail"] = False; ok(len(mode["models"]) == 2, "two models used"); api("DELETE", "/api/reports/" + g["id"])
+        # several files at once: one clean, one page without a date, one repeat
+        pages = {1: good, 2: {**good, "report_date": None, "results": [dict(LAB["results"][0], code="ALT", name="ALT", value=40, unit="U/L", ref_low=12, ref_high=130)]}}; mode["pages"] = pages
+        fs = [{"name": f"p{i}.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-page" + str(i).encode()} for i in (1, 2)] + [{"name": "again.pdf", "mimeType": "application/pdf", "buffer": data}]
+        pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.set_input_files("#rf", fs); pg.locator("#toast", has_text="1 個已存，1 個等你核對，1 個先前已加入").wait_for(timeout=20000); shot("app-batch")
+        ok(pg.input_value("#rd") == "2026-08-20" and "同一批" in pg.inner_text("main") and pg.locator(".result:visible").count() == 0, "undated page borrows the batch date, asks only about that")
+        pg.click("button.btn:not([type=button])"); pg.locator("#toast", has_text="已儲存").wait_for(); two = [q for q in api("GET", "/api/state").json()["reports"] if q["report_date"] == "2026-08-20"]; ok(len(two) == 2 and all(q["status"] == "confirmed" for q in two), "both files saved under one date")
+        mode["pages"] = None; [api("DELETE", "/api/reports/" + q["id"]) for q in two]
         ok(len(api("GET", "/api/state").json()["reports"]) == 2, "report deleted"); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.wait_for_selector(".multiples svg"); shot("app-labs")
         # three days, then weekly weights with a decline, then the daily job
         for i, ago in enumerate([100, 99, 98] + list(range(91, 0, -7))): api("PUT", f"/api/logs/{t0 - dt.timedelta(days=ago)}", data={"weight_kg": round(4.4 + [.03, -.04, .01, .05, -.02][i % 5] - max(0, i - 6) * .03, 2)})

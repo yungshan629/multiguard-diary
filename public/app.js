@@ -133,9 +133,19 @@ function weightDue() {
   if (w.n < 3) return t.weighFirst(w.n + 1); const gap = Math.round((Date.parse(logDate) - Date.parse(last)) / 864e5); return gap >= 7 ? t.weighWeekly(gap) : null;
 }
 async function sendPhoto(file, kind) {
-  if (!file) return; busy = kind === "face" ? t.readingFace : t.reading; render();
+  if (!file) return; busy = t.readingFace; render();
   try { const r = await storePhoto(file, kind, logDate); await load(); toast(r.error ? t.photoFail + err(r.error) : t.photoSaved, 5000); } catch (x) { toast(err(x.message), 6000); }
   busy = ""; render();
+}
+/** Up to five everyday pictures at once. One is read by the AI; the rest only go to the album, to spare the daily quota for faces. */
+async function sendLife(files) {
+  const pick = files.slice(0, 5), bad = []; let kept = 0, failed = null;
+  for (const [i, f] of [...pick.entries()].reverse()) {
+    busy = t.albumAdding(pick.length - i, pick.length); render();
+    try { const r = await storePhoto(f, i ? "album" : "cat", await takenOn(f)); kept++; failed = r.error ?? failed; } catch (x) { bad.push(`${f.name}: ${err(x.message)}`); if (x.message === "signed_out") return (busy = ""); }
+  }
+  busy = ""; try { await load(); } catch { return; } render();
+  toast([...bad, kept && t.lifeSaved(kept), files.length > 5 && t.lifeMax, failed && t.photoFail + err(failed)].filter(Boolean).join("\n"), bad.length || failed || files.length > 5 ? 9000 : 4000);
 }
 /** Browsers record in different formats, so everything becomes 16 kHz mono WAV. */
 async function toWav(blob) {
@@ -167,7 +177,7 @@ function choice(k, levels, cls) {
 function logView() {
   if (draft?.date !== logDate) draft = newDraft();
   const due = weightDue(), today = S.photos.filter((p) => p.date === logDate);
-  const file = (kind, text, d, cls) => h("label", { className: cls }, icon(d), text, h("input", { type: "file", accept: "image/*", disabled: !!busy || !!rec, onchange: (e) => sendPhoto(e.target.files[0], kind) }));
+  const file = (kind, text, d, cls) => h("label", { className: cls }, icon(d), text, h("input", { type: "file", accept: "image/*", disabled: !!busy || !!rec, multiple: kind === "cat", onchange: (e) => (kind === "cat" ? e.target.files.length && sendLife([...e.target.files]) : sendPhoto(e.target.files[0], kind)) }));
   const weightBox = h("div", {}, h("label", { htmlFor: "w" }, t.weight), due && h("p", { className: "muted" }, due), h("div", { className: "unit" }, h("input", { id: "w", type: "number", inputMode: "decimal", step: "0.01", min: "0.3", max: "20", value: draft.weight, oninput: (e) => (draft.weight = e.target.value) }), h("span", {}, "kg")));
   return [
     h("section", { className: "panel" },

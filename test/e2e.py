@@ -83,7 +83,9 @@ try:
         ok(last["comparison"]["ref_id"] == first["id"] and last["comparison"]["signs"]["thinner"] == "now" and last["comparison"]["evidence"].startswith("這張"), "compared with the fixed reference, sides mapped back")
         ok(mode["order"] == {"A", "B"}, "photo order is shuffled"); ok(api("GET", "/api/state").json()["photo_signs"][0]["flagged"], "repeated change is reported")
         jpg = jpeg(5); jpg = jpg[:2] + b"\xff\xe1\x00\x10Exif\x00\x00GPSTEST!" + jpg[2:]
-        pg.reload(); pg.wait_for_selector(".capture"); pg.locator(".capture input").nth(1).set_input_files({"name": "a.jpg", "mimeType": "image/jpeg", "buffer": jpg}); pg.locator("#toast", has_text="照片已儲存").wait_for(); shot("app-after-photo")
+        pg.reload(); pg.wait_for_selector(".capture"); pg.locator(".capture input").nth(1).set_input_files({"name": "a.jpg", "mimeType": "image/jpeg", "buffer": jpg}); pg.locator("#toast", has_text="1 張已存到相簿").wait_for(); shot("app-after-photo")
+        b0 = api("GET", "/api/album").json()["total"]; ai0 = len(api("GET", "/api/state").json()["photos"]); pg.locator(".capture input").nth(1).set_input_files([{"name": f"m{i}.jpg", "mimeType": "image/jpeg", "buffer": jpeg(i)} for i in range(6)]); pg.locator("#toast", has_text="5 張已存到相簿").wait_for()
+        ok("一次最多 5 張" in pg.inner_text("#toast") and api("GET", "/api/album").json()["total"] == b0 + 5 and len(api("GET", "/api/state").json()["photos"]) == ai0 + 1, "five everyday photos at once, one of them read by the AI")
         ph = api("GET", "/api/state").json()["photos"][0]; body = api("GET", ph["url"]).body(); ok(b"GPSTEST" not in body and len(body) > 500, "location data removed before upload")
 
         # blood test: read, check, correct, confirm

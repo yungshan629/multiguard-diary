@@ -89,7 +89,10 @@ async function generate(env: Env, prompt: string, schema: object, files: Media[]
   // Overload (503) is common and usually short: try again, then switch model.
   const backup = env.GEMINI_BACKUP_MODEL || env.GEMINI_MODEL, [a, b] = preferBackup ? [backup, env.GEMINI_MODEL] : [env.GEMINI_MODEL, backup];
   let res: Response | null = null, last = "ai_unreachable";
-  for (const [model, wait] of [[a, 0], [a, 1500], [b, 1000], [b, 4000]] as const) {
+  // The free daily quota of the full models is small. Photos and voice may fall back to a lighter model; blood tests may not.
+  const lite = schema === LAB_SCHEMA || schema === VET_SCHEMA ? "" : env.GEMINI_LITE_MODEL ?? "";
+  const plan: [string, number][] = [[a, 0], [a, 1500], [b, 1000], ...(lite ? [[lite, 500], [lite, 4000]] : [[b, 4000]]) as [string, number][]];
+  for (const [model, wait] of plan) {
     if (wait) await new Promise((ok) => setTimeout(ok, wait));
     try {
       const r = await fetch(`${env.GEMINI_BASE ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${model}:generateContent`, {

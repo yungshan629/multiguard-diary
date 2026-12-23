@@ -77,7 +77,7 @@ try:
         ok(api("PUT", "/api/logs/" + L["date"], data={"appetite": 9}).status == 400 and api("PUT", "/api/logs/" + L["date"], data={"nope); DROP": 1}).status == 400, "bad input refused")
         # photos: first one becomes the reference, later ones are compared blind
         def jpeg(seed): return base64.b64decode(pg.evaluate("async s=>{const c=document.createElement('canvas');c.width=3000;c.height=2000;const x=c.getContext('2d');x.fillStyle='hsl('+s*40+',40%,50%)';x.fillRect(0,0,3000,2000);const b=await new Promise(r=>c.toBlob(r,'image/jpeg'));return btoa(String.fromCharCode(...new Uint8Array(await b.arrayBuffer())))}", seed))
-        t0 = dt.date.fromisoformat(st["today"]); up = lambda ago, i, kind="cat": api("POST", f"/api/photos?date={t0 - dt.timedelta(days=ago)}&kind={kind}&lang=zh", headers={"content-type": "image/jpeg"}, data=jpeg(i)).json()
+        t0 = dt.date.fromisoformat(st["today"]); save = lambda ago, i, kind="cat": api("POST", f"/api/photos?date={t0 - dt.timedelta(days=ago)}&kind={kind}", headers={"content-type": "image/jpeg"}, data=jpeg(i)).json(); up = lambda *a: api("POST", f"/api/photos/{save(*a)['id']}?lang=zh").json()
         first = up(40, 0); ok(first["comparison"] is None and first["error"] is None, "first photo kept as reference")
         for i, ago in enumerate(range(30, 2, -3)): last = up(ago, i + 1)
         ok(last["comparison"]["ref_id"] == first["id"] and last["comparison"]["signs"]["thinner"] == "now" and last["comparison"]["evidence"].startswith("這張"), "compared with the fixed reference, sides mapped back")
@@ -93,6 +93,11 @@ try:
         mode["fail"] = True; r = up(4, 1, "face"); mode["fail"] = False; ok(r["error"] and api("POST", f"/api/photos/{r['id']}?lang=zh").json()["observation"]["face"], "a photo the AI could not read can be read again")
         # face photo: the model screens, the owner scores without seeing its numbers
         mode["face"] = "asleep"; r = up(3, 1, "face"); ok(r["observation"]["face"] is None, "sleeping cat is not scored")
+        cut = save(2, 1, "face")["id"]; pg.reload(); pg.wait_for_selector(".capture"); one = lambda: [q for q in api("GET", "/api/state").json()["photos"] if q["id"] == cut][0]
+        for _ in range(40):
+            if one()["observation"]: break
+            time.sleep(.25)
+        ok(one()["observation"], "a reading cut off by closing the page is picked up on the next visit")
         mode["face"] = "sore"; pg.reload(); pg.wait_for_selector(".capture"); shot("app-today"); pg.locator(".capture input").first.set_input_files({"name": "f.jpg", "mimeType": "image/jpeg", "buffer": jpg}); pg.locator(".state", has_text="沒到疼痛的參考標準：3/8").wait_for(); shot("app-face-watch"); ok(True, "model's score shown straight away")
         pg.get_by_role("button", name="覺得不對？修改").first.click(); ok(pg.locator(".faceform [aria-pressed=true]").count() == 5, "correction starts from the model's answers"); shot("app-face-form")
         pg.get_by_role("button", name="瞇起來", exact=True).click(); pg.click("text=儲存修改"); pg.locator(".state", has_text="可能在痛：4/8").wait_for(); shot("app-face-high")

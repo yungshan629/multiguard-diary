@@ -103,14 +103,13 @@ const load = async (env: Env, p: { file_key: string; mime: string }): Promise<Me
 };
 
 async function addPhoto(req: Request, env: Env, url: URL) {
-  const date = url.searchParams.get("date"), lang = url.searchParams.get("lang") ?? "zh", asked = url.searchParams.get("kind") ?? "", kind = ["face", "album"].includes(asked) ? asked : "cat";
+  const date = url.searchParams.get("date"), asked = url.searchParams.get("kind") ?? "", kind = ["face", "album"].includes(asked) ? asked : "cat";
   if (!isDate(date) || date > addDays(localDate(env.TIMEZONE), 1)) throw new HttpError(400, "bad_date");
   const file = await upload(req, 6, "image"), id = crypto.randomUUID(), file_key = `photos/${id}.${EXT[file.mime]}`;
   await putFile(env, file_key, file.mime, file.bytes);
   await env.DB.prepare("INSERT INTO photos (id, date, kind, file_key, mime, created_at) VALUES (?,?,?,?,?,?)").bind(id, date, kind, file_key, file.mime, new Date().toISOString()).run();
-  if (kind === "album") return { id, kind, error: null }; // for keeping only: never sent to the model
-  // The photo is already safe; a failed reading must not lose it.
-  return readPhoto(env, { id, date: date as string, kind }, file, lang);
+  // Reading comes as a second request. A phone may drop this page at any time, and then only the reading is lost, never the photo.
+  return { id, kind };
 }
 
 /** The photo wall: every picture of the cat, newest first, a page at a time. */
@@ -122,7 +121,7 @@ async function album(env: Env, offset: number) {
 }
 const thumbKey = (id: string) => `thumbs/${id}.jpg`;
 
-/** Tries again on a stored photo, for when the AI was busy or out of quota. */
+/** Has the AI read a stored photo: right after the upload, or again after a failure. */
 async function rereadPhoto(env: Env, id: string, lang: string) {
   const row = await env.DB.prepare("SELECT id, date, kind, file_key, mime FROM photos WHERE id = ?").bind(id).first<{ id: string; date: string; kind: string; file_key: string; mime: string }>();
   const file = row && (await load(env, row));

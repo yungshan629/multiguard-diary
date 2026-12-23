@@ -40,7 +40,7 @@ async function shrink(file, max, q) {
 
 /** Stores a photo and its small copy. */
 async function storePhoto(file, kind, date) {
-  const r = await api("POST", `photos?date=${date}&kind=${kind}&lang=${lang}`, await shrink(file, 2048, 0.85), "image/jpeg");
+  const r = await api("POST", `photos?date=${date}&kind=${kind}`, await shrink(file, 2048, 0.85), "image/jpeg");
   await shrink(file, 400, 0.75).then((s) => api("PUT", "thumbs/" + r.id, s, "image/jpeg")).catch(() => {}); // the wall falls back to the large one
   album = null; return r;
 }
@@ -133,19 +133,34 @@ function weightDue() {
   if (w.n < 3) return t.weighFirst(w.n + 1); const gap = Math.round((Date.parse(logDate) - Date.parse(last)) / 864e5); return gap >= 7 ? t.weighWeekly(gap) : null;
 }
 async function sendPhoto(file, kind) {
-  if (!file) return; busy = t.readingFace; render();
-  try { const r = await storePhoto(file, kind, logDate); await load(); toast(r.error ? t.photoFail + err(r.error) : t.photoSaved, 5000); } catch (x) { toast(err(x.message), 6000); }
-  busy = ""; render();
+  if (!file) return; busy = t.photoSaving; render();
+  try { await storePhoto(file, kind, logDate); await load(); toast(t.photoSaved); } catch (x) { toast(err(x.message), 6000); }
+  busy = ""; render(); readPending();
+}
+const reading = new Set(), tried = new Set();
+/** Redraws after background work, but not under the fingers of someone who is typing. */
+function redrawSoon() {
+  const el = document.activeElement;
+  if (el?.matches("textarea, input:not([type=file])")) el.addEventListener("blur", () => setTimeout(redrawSoon, 500), { once: true }); else keepPlace();
+}
+/** Reads every photo that has no result yet, including ones cut off when the page was closed. Each is tried once by itself. */
+async function readPending() {
+  if (!S?.ai || S.demo || reading.size) return;
+  for (let p; (p = S?.photos.find((x) => !x.observation && !x.error && !tried.has(x.id))); ) {
+    tried.add(p.id); reading.add(p.id); redrawSoon();
+    try { await api("POST", `photos/${p.id}?lang=${lang}`); } catch (x) { if (x.message === "network") { tried.delete(p.id); reading.delete(p.id); return redrawSoon(); } }
+    reading.delete(p.id); album = null; try { await load(); } catch { return; } redrawSoon();
+  }
 }
 /** Up to five everyday pictures at once. One is read by the AI; the rest only go to the album, to spare the daily quota for faces. */
 async function sendLife(files) {
-  const pick = files.slice(0, 5), bad = []; let kept = 0, failed = null;
+  const pick = files.slice(0, 5), bad = []; let kept = 0;
   for (const [i, f] of [...pick.entries()].reverse()) {
     busy = t.albumAdding(pick.length - i, pick.length); render();
-    try { const r = await storePhoto(f, i ? "album" : "cat", await takenOn(f)); kept++; failed = r.error ?? failed; } catch (x) { bad.push(`${f.name}: ${err(x.message)}`); if (x.message === "signed_out") return (busy = ""); }
+    try { await storePhoto(f, i ? "album" : "cat", await takenOn(f)); kept++; } catch (x) { bad.push(`${f.name}: ${err(x.message)}`); if (x.message === "signed_out") return (busy = ""); }
   }
-  busy = ""; try { await load(); } catch { return; } render();
-  toast([...bad, kept && t.lifeSaved(kept), files.length > 5 && t.lifeMax, failed && t.photoFail + err(failed)].filter(Boolean).join("\n"), bad.length || failed || files.length > 5 ? 9000 : 4000);
+  busy = ""; try { await load(); } catch { return; } render(); readPending();
+  toast([...bad, kept && t.lifeSaved(kept), files.length > 5 && t.lifeMax].filter(Boolean).join("\n"), bad.length || files.length > 5 ? 9000 : 4000);
 }
 /** Browsers record in different formats, so everything becomes 16 kHz mono WAV. */
 async function toWav(blob) {
@@ -228,11 +243,11 @@ function tapView(m) {
   const items = a.dates.map((d, i) => { const l = S.logs.find((q) => q.date === d); return { d, v: a.values[i], tip: [fmtFull(d), t[`${m}_${a.values[i]}`], ...(l?.tags ?? []).map((k) => t["t_" + k]), l?.note?.slice(0, 48)].filter(Boolean).join("\n") }; });
   return h("section", { className: "panel" }, status(m), a.n > 0 && [h("div", {}, strip({ days, rows: [0, 1, 2, 3].map((v) => t[`${m}_${v}`]), items, fmtDate, label: t["m_" + m] }), legend(key("less", t.lessThan), key("usual", t.usualOrMore))), table([t.date, t["m_" + m]], [...items].reverse().filter((x) => x.d >= days[0]).map((x) => [fmtFull(x.d), t[`${m}_${x.v}`]]))]);
 }
-const readAgain = (p) => p.error && S.ai && !S.demo && h("button", { type: "button", className: "link", onclick: act(async (b) => { b.textContent = t.vetReading; const r = await api("POST", `photos/${p.id}?lang=${lang}`); if (r.error) return err(r.error); }, t.rereadPhoto) }, t.reread);
+const readAgain = (p) => reading.has(p.id) ? h("p", { className: "busy", role: "status" }, t.aiReading) : !p.observation && S.ai && !S.demo && h("button", { type: "button", className: "link", onclick: act(async (b) => { b.textContent = t.vetReading; const r = await api("POST", `photos/${p.id}?lang=${lang}`); if (r.error) return err(r.error); }, t.rereadPhoto) }, t.reread);
 const sep = () => (lang === "zh" ? "，" : ". ");
 function photoRow(p) {
   if (p.kind === "face") return h("div", { className: "photo" + (faceDraft?.id === p.id ? " scoring" : "") }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: t.facePhoto, loading: "lazy" })),
-    h("div", {}, h("b", {}, `${fmtFull(p.date)}${sep()}${t.facePhoto}`), p.error && h("p", { className: "muted" }, err(p.error)), readAgain(p), faceResult(p), !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => { album = null; return api("DELETE", "photos/" + p.id); }) }, t.remove)));
+    h("div", {}, h("b", {}, `${fmtFull(p.date)}${sep()}${t.facePhoto}`), p.error && h("p", { className: "muted" }, err(p.error)), readAgain(p), !reading.has(p.id) && faceResult(p), !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => { album = null; return api("DELETE", "photos/" + p.id); }) }, t.remove)));
   const o = p.observation, c = p.comparison, changed = c?.comparable ? Object.entries(c.signs).filter(([, v]) => v === "now").map(([k]) => t["sign_" + k]) : [];
   return h("div", { className: "photo" }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: o?.description || t.photo, loading: "lazy" })),
     h("div", {}, h("b", {}, `${fmtFull(p.date)}${sep()}${t.lifePhoto}`), o?.description && h("p", { className: "muted" }, o.description),
@@ -406,4 +421,6 @@ function render() {
   root.replaceChildren(h("div", { className: "wrap" }, h("header", { className: "top" }, h("h1", {}, S.settings.cat_name || "MultiGuard Diary", S.settings.cat_name && h("span", {}, "  MultiGuard Diary")), flip, !S.demo && h("button", { className: "link", onclick: async () => { await api("POST", "logout").catch(() => {}); S = null; bootError = null; render(); } }, t.signout)),
     S.demo && h("p", { className: "banner" }, t.demoNote), h("main", {}, [view].flat(9).filter(Boolean))), h("nav", {}, tabs.map((x) => h("button", { "aria-current": x === tab ? "page" : null, onclick: () => go(x) }, t[x]))));
 }
-load().catch((e) => { bootError = e.message === "signed_out" ? null : e.message; }).finally(render);
+load().catch((e) => { bootError = e.message === "signed_out" ? null : e.message; }).finally(() => { render(); readPending(); });
+// Phones suspend pages in the background, which cuts a reading off. Pick it up on return.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") readPending(); });

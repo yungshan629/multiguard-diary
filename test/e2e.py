@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).parent.parent; OUT = pathlib.Path(os.environ.get("SHOTS", tempfile.mkdtemp())); OUT.mkdir(exist_ok=True, parents=True)
 PORT, BASE, PASS = 8791, "http://localhost:8791", "test-passcode-123"
-seen, mode = [], {"fail": False, "new": None, "lab": None, "second": None, "order": set()}
+seen, mode = [], {"fail": False, "models": set(), "new": None, "lab": None, "second": None, "order": set()}
 VOICE = dict(transcript="今天吃得比較少，早上吐了一次。", appetite="less", activity="not_mentioned", tags=["vomiting", "made_up"])
 LAB = {"is_lab_report": True, "report_date": "2026-07-22", "clinic": "Test Vets", "results": [
   dict(code="CREA", name="CREA", qualifier="", value=158, unit="umol/L", ref_low=71, ref_high=212, flag="normal"),
@@ -18,7 +18,9 @@ LAB = {"is_lab_report": True, "report_date": "2026-07-22", "clinic": "Test Vets"
 class Stub(BaseHTTPRequestHandler):
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers["content-length"]))); seen.append(b)
-        if mode["fail"]: self.send_response(500); self.end_headers(); return
+        mode["models"].add(self.path.split("/")[-1].split(":")[0])
+        if mode["fail"] == "main" and "3.8" in self.path: self.send_response(503); self.end_headers(); return
+        if mode["fail"] is True: self.send_response(503); self.end_headers(); return
         p = b["generationConfig"]["responseFormat"]["text"]["schema"]["properties"]; imgs = [x["inlineData"]["data"] for x in b["contents"][0]["parts"] if "inlineData" in x]
         if "results" in p: o = mode["lab"] or LAB; o = mode["second"] if mode["second"] and "last row" in b["contents"][0]["parts"][0]["text"] else o
         elif "transcript" in p: o = VOICE
@@ -90,7 +92,7 @@ try:
         ok(api("POST", "/api/reports", headers={"content-type": "application/pdf"}, data=b"<html>").status == 415, "disguised file refused")
         # manual entry in old units, AI failure keeps the file and can be retried
         ok(api("PUT", "/api/reports/new", data={"report_date": "2026-02-02", "clinic": "Clinic A", "results": [dict(name="CREAT", value=2.3, unit="mg/dL"), dict(name="BUN", value=34, unit="mg/dL")]}).ok, "manual entry")
-        mode["fail"] = True; x = api("POST", "/api/reports", headers={"content-type": "application/pdf"}, data=data + b"\n").json(); ok(x["error"] == "ai_failed", "AI failure reported, file kept")
+        mode["fail"] = True; x = api("POST", "/api/reports", headers={"content-type": "application/pdf"}, data=data + b"\n").json(); ok(x["error"] == "ai_busy", "AI failure reported, file kept")
         mode["fail"] = False; y = api("POST", "/api/reports", headers={"content-type": "application/pdf"}, data=data + b"\n").json(); ok(y["id"] == x["id"] and not y["error"], "same file can be retried"); api("DELETE", "/api/reports/" + x["id"])
         # clean report saves itself; one differing digit does not
         good = {**LAB, "report_date": "2026-08-20", "results": [dict(LAB["results"][0], value=161), dict(LAB["results"][2], value=4.2)]}; mode["lab"] = good
@@ -99,6 +101,8 @@ try:
         mode["second"] = {**good, "results": [dict(good["results"][0], value=151), good["results"][1]]}; e = post(3); er = [q for q in api("GET", "/api/state").json()["reports"] if q["id"] == e["id"]][0]; ok(not e["auto_saved"] and er["results"][0]["warnings"] == ["disagree"] and er["results"][1]["warnings"] == [], "a digit read differently goes to a person")
         mode["second"] = {**good, "report_date": "2026-08-26"}; f = post(4); ok(not f["auto_saved"], "unclear date goes to a person")
         mode["lab"] = mode["second"] = None; [api("DELETE", "/api/reports/" + q["id"]) for q in (c, e, f)]
+        mode["fail"] = True; g = post(5); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.click("text=核對數值"); shot("app-ai-busy"); mode["fail"] = "main"; pg.click("text=重新讀取"); pg.locator(".result:visible").nth(1).wait_for(timeout=20000)
+        ok("小數點" in pg.inner_text("main"), "stored report read again, backup model covers an outage"); mode["fail"] = False; ok(len(mode["models"]) == 2, "two models used"); api("DELETE", "/api/reports/" + g["id"])
         ok(len(api("GET", "/api/state").json()["reports"]) == 2, "report deleted"); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.wait_for_selector(".multiples svg"); shot("app-labs")
         # three days, then weekly weights with a decline, then the daily job
         for i, ago in enumerate([100, 99, 98] + list(range(91, 0, -7))): api("PUT", f"/api/logs/{t0 - dt.timedelta(days=ago)}", data={"weight_kg": round(4.4 + [.03, -.04, .01, .05, -.02][i % 5] - max(0, i - 6) * .03, 2)})

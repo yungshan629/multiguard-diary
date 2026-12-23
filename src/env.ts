@@ -1,6 +1,6 @@
 export interface Env {
   ASSETS: Fetcher; DB: D1Database; FILES?: R2Bucket;
-  TIMEZONE: string; GEMINI_MODEL: string;
+  TIMEZONE: string; GEMINI_MODEL: string; GEMINI_BACKUP_MODEL?: string;
   APP_PASSCODE?: string; SESSION_SECRET?: string; GEMINI_API_KEY?: string;
   GEMINI_BASE?: string; // tests only: points at a local stub
 }

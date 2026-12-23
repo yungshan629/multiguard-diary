@@ -81,26 +81,35 @@ function base64(bytes: ArrayBuffer) {
   return s;
 }
 
-async function generate(env: Env, prompt: string, schema: object, files: Media[]): Promise<any> {
+async function generate(env: Env, prompt: string, schema: object, files: Media[], preferBackup = false): Promise<any> {
   if (!env.GEMINI_API_KEY) throw new HttpError(503, "no_ai_key");
   const rest = JSON.stringify({ generationConfig: { responseFormat: { text: { mimeType: "APPLICATION_JSON", schema } } } }).slice(1);
   // Base64 needs no JSON escaping, so it is spliced in rather than run through JSON.stringify.
   const body = `{"contents":[{"parts":[{"text":${JSON.stringify(prompt)}}${files.map((f) => `,{"inlineData":{"mimeType":"${f.mime}","data":"${base64(f.bytes)}"}}`).join("")}]}],${rest}`;
-  let res: Response;
-  try {
-    res = await fetch(`${env.GEMINI_BASE ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${env.GEMINI_MODEL}:generateContent`, {
-      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body, signal: AbortSignal.timeout(75_000),
-    });
-  } catch { throw new HttpError(502, "ai_unreachable"); }
-  if (!res.ok) { console.error("gemini", res.status, (await res.text()).slice(0, 500)); throw new HttpError(502, res.status === 429 ? "ai_busy" : "ai_failed"); }
+  // Overload (503) is common and usually short: try again, then switch model.
+  const backup = env.GEMINI_BACKUP_MODEL || env.GEMINI_MODEL, [a, b] = preferBackup ? [backup, env.GEMINI_MODEL] : [env.GEMINI_MODEL, backup];
+  let res: Response | null = null, last = "ai_unreachable";
+  for (const [model, wait] of [[a, 0], [a, 1500], [b, 1000], [b, 4000]] as const) {
+    if (wait) await new Promise((ok) => setTimeout(ok, wait));
+    try {
+      const r = await fetch(`${env.GEMINI_BASE ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${model}:generateContent`, {
+        method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body, signal: AbortSignal.timeout(50_000),
+      });
+      if (r.ok) { res = r; break; }
+      console.error("gemini", model, r.status, (await r.text()).slice(0, 500));
+      last = r.status === 429 ? "ai_quota" : r.status === 503 ? "ai_busy" : "ai_failed";
+      if (r.status !== 429 && r.status < 500) break; // a bad request or key will not fix itself
+    } catch { last = "ai_unreachable"; }
+  }
+  if (!res) throw new HttpError(502, last);
   const out = await res.json<any>();
   const text = (out.candidates?.[0]?.content?.parts ?? []).filter((p: any) => !p.thought).map((p: any) => p.text ?? "").join("");
   try { return JSON.parse(text); } catch { throw new HttpError(502, "ai_failed"); }
 }
 
-/** pass 2 works through the page in another order, so the two readings are less likely to slip in the same place. */
+/** Pass 2 uses the other model and works through the page in another order, so the two readings are less likely to slip in the same place. */
 export const readReport = (env: Env, file: Media, pass: 1 | 2 = 1) =>
-  generate(env, pass === 1 ? LAB_PROMPT : `${LAB_PROMPT}\nWork from the last row of the report to the first. Look at each digit and decimal point again before writing it down.`, LAB_SCHEMA, [file]);
+  generate(env, pass === 1 ? LAB_PROMPT : `${LAB_PROMPT}\nWork from the last row of the report to the first. Look at each digit and decimal point again before writing it down.`, LAB_SCHEMA, [file], pass === 2);
 
 export async function describeCat(env: Env, file: Media, lang: string) {
   const o = await generate(env, `Describe this photo of a cat for a diary. State only what is visible. Do not judge pain, illness or mood, and give no advice. Write the description in ${language(lang)}. ${DATA_ONLY}`, CAT_SCHEMA, [file]);

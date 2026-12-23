@@ -142,6 +142,18 @@ async function addReport(req: Request, env: Env) {
     await putFile(env, file_key, file.mime, file.bytes);
     await env.DB.prepare("INSERT INTO lab_reports (id, sha256, file_key, mime, status, created_at) VALUES (?,?,?,?,'draft',?)").bind(id, sha, file_key, file.mime, new Date().toISOString()).run();
   }
+  return readAndSave(env, id, file);
+}
+
+/** Tries a stored report again, for example after the AI service was busy. */
+async function rereadReport(env: Env, id: string) {
+  const row = await env.DB.prepare("SELECT file_key, mime FROM lab_reports WHERE id = ? AND status = 'draft' AND file_key IS NOT NULL").bind(id).first<{ file_key: string; mime: string }>();
+  const file = row && (await load(env, row));
+  if (!file) throw new HttpError(404, "not_found");
+  return readAndSave(env, id, file);
+}
+
+async function readAndSave(env: Env, id: string, file: Media) {
   let raw: any = null, error: string | null = null, rows: LabRow[] = [];
   try {
     const [first, second] = await Promise.allSettled([readReport(env, file, 1), readReport(env, file, 2)]);
@@ -231,7 +243,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     // The recording is read once and never stored; the owner checks the text before saving it.
     case "POST voice": return Response.json(await hearNote(env, await upload(req, 5, "audio")));
     case "DELETE photos": await remove(env, "photos", b); break;
-    case "POST reports": return Response.json(await addReport(req, env));
+    case "POST reports": return Response.json(b ? await rereadReport(env, b) : await addReport(req, env));
     case "PUT reports": { const body = await json(); return Response.json(await confirmReport(env, b, { ...body, manual: b === "new" })); }
     case "DELETE reports": await remove(env, "lab_reports", b); break;
     case "GET files": {

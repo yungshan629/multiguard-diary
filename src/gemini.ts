@@ -110,13 +110,13 @@ async function generate(env: Env, prompt: string, schema: object, files: Media[]
     if (wait) await new Promise((ok) => setTimeout(ok, wait));
     try {
       const r = await fetch(`${env.GEMINI_BASE ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${model}:generateContent`, {
-        method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body, signal: AbortSignal.timeout(lite ? 25_000 : 50_000),
+        method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body, signal: AbortSignal.timeout(!lite ? 50_000 : model === lite ? 25_000 : 12_000),
       });
       if (r.ok) { res = r; break; }
       console.error("gemini", model, r.status, (await r.text()).slice(0, 500));
       last = r.status === 429 ? "ai_quota" : r.status === 503 ? "ai_busy" : "ai_failed";
       if (r.status !== 429 && r.status < 500) break; // a bad request or key will not fix itself
-    } catch { last = "ai_unreachable"; }
+    } catch { console.error("gemini", model, "no answer in time"); last = "ai_unreachable"; }
   }
   if (!res) throw new HttpError(502, last);
   const out = await res.json<any>();

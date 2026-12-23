@@ -5,7 +5,7 @@
 // (understanding lab tests), University of Guelph AHL (interpretation guide), dvm360 (hemogram).
 
 const dirOf = (x) => (x.ref_high != null && x.value > x.ref_high ? 1 : x.ref_low != null && x.value < x.ref_low ? -1 : 0);
-/** Far outside the range, not just over the line. Our own cut-off for wording, not a medical threshold. */
+/** Far outside the range, not just over the line. Our own cut-off, used only to put items in order. */
 const far = (x, up = 1.25, down = 0.8) => (dirOf(x) > 0 ? x.value >= x.ref_high * up : dirOf(x) < 0 && x.value <= x.ref_low * down);
 const show = (x) => `${x.name} ${x.qualifier ?? ""}${x.value}${x.unit ? " " + x.unit : ""}`;
 const full = (x) => `${show(x)} (ref ${x.ref_low ?? ""}-${x.ref_high ?? ""})`;
@@ -45,6 +45,8 @@ export function comment(reports, { weightFalling = false } = {}) {
     add(pick(["BUN"], up), "ask", "只有 BUN 偏高，creatinine 沒有。脫水、高蛋白飲食、剛吃飽或腸胃出血都可能，不一定是腎臟變差。", "BUN is high while creatinine is not. Dehydration, a high-protein diet, a recent meal or bleeding in the gut can do this; it does not have to be the kidneys.", "Only BUN is high. Could this be hydration or diet rather than the kidneys?");
     add(pick(["PHOS"], up), "ask", "磷偏高。腎臟排不出去時常見，要和其他腎臟數值一起看。", "Phosphate is high. This is common when the kidneys clear it less well, so it is read with the other kidney values.", "Does the phosphate need treatment?");
   }
+
+  add(pick(["PHOS"], down), "ask", "磷偏低。可能是尿多流失、腸道吸收變少，或磷暫時移到細胞裡，要和其他數值一起看。", "Phosphate is low. It may be lost with extra urine, absorbed less in the gut, or shifted into cells, so it is read with the other results.", "What explains the low phosphate?");
 
   // potassium
   add(pick(["K"], down), now.K && far(now.K, 1.1, 0.86) ? "soon" : "ask", "鉀偏低。慢性腎病、嘔吐、拉肚子或吃得少都會造成，太低時貓會沒力氣、頭抬不起來。", "Potassium is low. Kidney disease, vomiting, diarrhoea or poor appetite can cause it. When very low, cats become weak and may not hold their head up.", "Does my cat need a potassium supplement?");
@@ -87,5 +89,21 @@ export function comment(reports, { weightFalling = false } = {}) {
 
   const rank = { soon: 0, ask: 1, note: 2 }; items.sort((a, b) => rank[a.level] - rank[b.level]);
   const all = [...Object.values(now), ...others], ranged = all.filter((x) => x.ref_low != null || x.ref_high != null);
-  return { date, items, total: ranged.length, outside: ranged.filter((x) => dirOf(x)).length, weight: weightFalling && items.length > 0 };
+  return { date, items, ...againstVet(same, items, all), total: ranged.length, outside: ranged.filter((x) => dirOf(x)).length, weight: weightFalling && items.length > 0 };
+}
+
+/**
+ * Compares our notes with what the vet said. The vet's view leads; we only point out
+ * results the vet did not mention, and statements that do not fit the numbers on file.
+ */
+function againstVet(same, items, all) {
+  const printed = same.filter((r) => r.vet_info?.has_interpretation), told = same.filter((r) => r.vet_note), infos = [...printed.map((r) => r.vet_info), ...told.map((r) => r.vet_note_info).filter(Boolean)];
+  // A note that could not be compared yet means we do not know what was covered.
+  const known = infos.length > 0 && told.every((r) => r.vet_note_info), mentions = infos.flatMap((i) => i.mentions);
+  const about = (x) => mentions.filter((m) => (x.code !== "OTHER" ? m.code === x.code : m.code === "OTHER" && m.name.toLowerCase() === x.name.toLowerCase()));
+  // "No other abnormalities" covers the report it is printed on; said by the owner's vet, it covers the whole visit.
+  const ruledOut = (x) => told.some((r) => r.vet_note_info?.nothing_else) || printed.some((r) => r.vet_info.nothing_else && r.results.includes(x));
+  for (const i of items) i.vet = !known ? null : i.values.some((x) => about(x).length) ? "mentioned" : i.values.every(ruledOut) ? "ruled_out" : i.level === "note" ? "minor" : "missed";
+  const conflicts = !known ? [] : all.flatMap((x) => { const says = [...new Set(about(x).map((m) => m.says).filter((v) => v !== "unclear"))], is = ["low", "normal", "high"][dirOf(x) + 1]; return says.length && (x.ref_low != null || x.ref_high != null) && !says.includes(is) ? [{ x, says: says[0], is }] : []; });
+  return { vet: { printed, told, known, conflicts, missed: items.filter((i) => i.vet === "missed"), follow_ups: infos.flatMap((i) => i.follow_ups) } };
 }

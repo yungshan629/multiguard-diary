@@ -1,7 +1,7 @@
 import { type Env, HttpError } from "./env.ts";
 import { login, logout, signedIn } from "./auth.ts";
 import { cleanLab, doubts, type LabRow } from "./labs.ts";
-import { comparePhotos, describeCat, hearNote, readBowl, readReport, TAGS, type Media } from "./gemini.ts";
+import { comparePhotos, describeCat, hearNote, hearVet, readBowl, readReport, readVetComments, readVetNote, TAGS, type Media } from "./gemini.ts";
 import { photoSigns, type Comparison } from "./detector.ts";
 import { addDays, analyseLogs, localDate, type Log } from "./state.ts";
 import { demoState } from "./demo.ts";
@@ -26,7 +26,7 @@ async function state(env: Env) {
   const [l, s, photos, reports, results] = await Promise.all([
     logs(env), settings(env),
     env.DB.prepare("SELECT id, date, kind, observation, comparison, error FROM photos ORDER BY date DESC, created_at DESC LIMIT 120").all<any>(),
-    env.DB.prepare("SELECT id, status, report_date, clinic, error, raw_extraction, file_key IS NOT NULL AS has_file FROM lab_reports ORDER BY report_date DESC, created_at DESC").all<any>(),
+    env.DB.prepare("SELECT id, status, report_date, clinic, error, raw_extraction, vet_info, vet_note, vet_note_info, file_key IS NOT NULL AS has_file FROM lab_reports ORDER BY report_date DESC, created_at DESC").all<any>(),
     env.DB.prepare("SELECT * FROM lab_results ORDER BY report_id, position").all<any>(),
   ]);
   const by: Record<string, any[]> = {};
@@ -36,7 +36,7 @@ async function state(env: Env) {
     photos: photos.results.map((p) => ({ ...p, url: `/api/files/photo/${p.id}`, observation: p.observation && JSON.parse(p.observation), comparison: p.comparison && JSON.parse(p.comparison) })),
     photo_signs: photoSigns(photos.results.filter((p) => p.comparison && p.date >= (s.baseline_weight ?? "")).reverse().map((p) => JSON.parse(p.comparison) as Comparison)),
     reports: reports.results.map(({ raw_extraction, ...r }) => ({ ...r, has_file: Boolean(r.has_file),
-      ...readingInfo(raw_extraction),
+      ...readingInfo(raw_extraction), vet_info: r.vet_info && JSON.parse(r.vet_info), vet_note: r.vet_note ?? "", vet_note_info: r.vet_note_info && JSON.parse(r.vet_note_info),
       results: r.status === "draft" ? draftRows(raw_extraction) : by[r.id] ?? [] })),
     analysis: analyseLogs(l, s),
   };
@@ -157,7 +157,9 @@ async function rereadReport(env: Env, id: string) {
 async function readAndSave(env: Env, id: string, file: Media) {
   let raw: any = null, error: string | null = null, rows: LabRow[] = [];
   try {
-    const [first, second] = await Promise.allSettled([readReport(env, file, 1), readReport(env, file, 2)]);
+    const [first, second, vet] = await Promise.allSettled([readReport(env, file, 1), readReport(env, file, 2), readVetComments(env, file)]);
+    // The comments are kept apart from the numbers: if they cannot be read, the page offers to try again.
+    if (vet.status === "fulfilled") await env.DB.prepare("UPDATE lab_reports SET vet_info = ? WHERE id = ?").bind(JSON.stringify(vet.value), id).run();
     if (first.status === "rejected") throw first.reason;
     raw = first.value; rows = cleanRows(raw);
     if (!raw.is_lab_report || !rows.length) error = "not_a_report";
@@ -178,6 +180,25 @@ async function readAndSave(env: Env, id: string, file: Media) {
   await env.DB.prepare("UPDATE lab_reports SET raw_extraction = ?, error = ?, report_date = ?, clinic = ? WHERE id = ?").bind(raw && JSON.stringify(raw), error, date, clinic, id).run();
   if (clean) await saveReport(env, id, { report_date: date, clinic, results: rows });
   return { id, error, auto_saved: clean };
+}
+
+/** Reads the printed comments of a stored report, for files added before this existed or when the AI was busy. */
+async function rereadVet(env: Env, id: string) {
+  const row = await env.DB.prepare("SELECT file_key, mime FROM lab_reports WHERE id = ? AND file_key IS NOT NULL").bind(id).first<{ file_key: string; mime: string }>();
+  const file = row && (await load(env, row));
+  if (!file) throw new HttpError(404, "not_found");
+  await env.DB.prepare("UPDATE lab_reports SET vet_info = ? WHERE id = ?").bind(JSON.stringify(await readVetComments(env, file)), id).run();
+}
+
+/** The owner's record of what the vet said. The words are saved even if the comparison cannot be made. */
+async function saveVetNote(env: Env, id: string, b: any) {
+  const note = text(b.note, 2000);
+  const done = await env.DB.prepare("UPDATE lab_reports SET vet_note = ?, vet_note_info = NULL WHERE id = ?").bind(note || null, id).run();
+  if (!done.meta.changes) throw new HttpError(404, "not_found");
+  if (!note) return { compared: true };
+  try { await env.DB.prepare("UPDATE lab_reports SET vet_note_info = ? WHERE id = ? AND vet_note = ?").bind(JSON.stringify(await readVetNote(env, note)), id, note).run(); }
+  catch (e) { return { compared: false, error: errCode(e) }; }
+  return { compared: true };
 }
 
 async function confirmReport(env: Env, id: string, b: any) {
@@ -242,9 +263,11 @@ async function api(req: Request, env: Env): Promise<Response> {
     }
     case "POST photos": return Response.json(await addPhoto(req, env, url));
     // The recording is read once and never stored; the owner checks the text before saving it.
-    case "POST voice": return Response.json(await hearNote(env, await upload(req, 5, "audio")));
+    case "POST voice": { const audio = await upload(req, 5, "audio"); return Response.json(b === "vet" ? await hearVet(env, audio) : await hearNote(env, audio)); }
     case "DELETE photos": await remove(env, "photos", b); break;
     case "POST reports": return Response.json(b ? await rereadReport(env, b) : await addReport(req, env));
+    case "POST vet": await rereadVet(env, b); break;
+    case "PUT vet": return Response.json(await saveVetNote(env, b, await json()));
     case "PUT reports": { const body = await json(); return Response.json(await confirmReport(env, b, { ...body, manual: b === "new" })); }
     case "DELETE reports": await remove(env, "lab_reports", b); break;
     case "GET files": {

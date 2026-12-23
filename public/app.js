@@ -160,7 +160,14 @@ function vetText() {
   const signs = S.photo_signs.filter((x) => x.flagged); if (signs.length) out.push(`\nPhotos (AI comparison with an earlier photo, not validated): ${signs.map((x) => `${E["sign_" + x.sign].toLowerCase()} in ${x.hits} of ${x.of}`).join("; ")}.`);
   const ev = S.logs.filter((l) => l.date > since && (l.note || l.tags.length)).slice(-10); if (ev.length) out.push("\nOwner's notes, last 30 days:", ...ev.map((l) => `- ${D(l.date)}: ${[l.note, l.tags.map((x) => E["t_" + x].toLowerCase()).join(", ")].filter(Boolean).join(" / ")}`));
   const r = S.reports.filter((x) => x.status === "confirmed")[0], day = r ? S.reports.filter((x) => x.status === "confirmed" && x.report_date === r.report_date) : []; if (r) out.push(`\nLatest blood test: ${D(r.report_date)}${r.clinic ? ", " + r.clinic : ""}`, ...day.flatMap((x) => x.results).map((x) => `- ${x.name}: ${x.qualifier}${x.value} ${x.unit}${x.ref_low != null || x.ref_high != null ? ` (ref ${x.ref_low ?? ""}-${x.ref_high ?? ""})` : ""}${oor(x) ? " outside range" : ""}`));
-  const ask = labNotes()?.items.filter((i) => i.level !== "note") ?? []; if (ask.length) out.push("\nQuestions I would like to ask:", ...ask.map((i) => `- ${i.q}`));
+  const c = labNotes(), v = c?.vet;
+  if (v) {
+    for (const { vet_info: i } of v.printed) out.push(`\nPrinted interpretation${i.author ? ` (${i.author})` : ""}: ${i.original.replace(/\s+/g, " ")}`);
+    for (const q of v.told) out.push(`\nWhat I was told: ${q.vet_note_info?.en || q.vet_note}`);
+    // With the vet's view on file, ask only about what it left open.
+    const ask = [...(v.known ? v.missed : c.items.filter((i) => i.level !== "note")).map((i) => i.q), ...v.conflicts.map((q) => `${q.x.name} is ${q.x.qualifier ?? ""}${q.x.value} ${q.x.unit} on the report, but I understood it was ${q.says}. Which is right?`), ...v.follow_ups.map((f) => `Suggested with this test: ${f.en}. Has this been done, or is it still needed?`)];
+    if (ask.length) out.push("\nQuestions I would like to ask:", ...ask.map((x) => `- ${x}`));
+  }
   return out.join("\n");
 }
 function trendsView() {
@@ -209,11 +216,46 @@ async function sendReports(files) {
 const nextReview = () => { reviewing = null; while (queue.length && !reviewing) { const id = queue.shift(); if (S.reports.some((r) => r.id === id && r.status === "draft")) reviewing = id; } };
 
 const labNotes = () => comment(S.reports.filter((r) => r.status === "confirmed"), { weightFalling: S.analysis.weight.status === "trend_down" });
+const names = (xs) => xs.map((x) => `${x.name} ${x.qualifier ?? ""}${x.value}${oor(x) > 0 ? " ▲" : oor(x) < 0 ? " ▼" : ""}`).join(lang === "zh" ? "、" : ", ");
+let vetDraft = null; // { id, text } while the vet's explanation is being written
+/** Records speech and hands the transcript to `use`. */
+async function dictate(b, use) {
+  if (rec) return rec.stop();
+  let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return toast(t.micDenied, 6000); }
+  const parts = [], r = new MediaRecorder(stream), limit = setTimeout(() => r.state === "recording" && r.stop(), 120000); rec = r; b.textContent = t.stopRec;
+  r.ondataavailable = (e) => parts.push(e.data);
+  r.onstop = async () => {
+    clearTimeout(limit); stream.getTracks().forEach((x) => x.stop()); rec = null; b.disabled = true; b.textContent = t.listening;
+    try { const v = await api("POST", "voice/vet", await toWav(new Blob(parts, { type: r.mimeType })), "audio/wav"); v.transcript ? use(v.transcript) : toast(t.heardNothing, 5000); } catch (x) { toast(err(x.message), 6000); }
+    b.disabled = false; b.textContent = t.vetSpeak;
+  };
+  r.start();
+}
+function vetBox(rep, hasPrinted) {
+  if (S.demo) return null;
+  const open = vetDraft?.id === rep.id, begin = () => { vetDraft = { id: rep.id, text: rep.vet_note }; render(); document.getElementById("vn")?.focus(); };
+  if (!open && rep.vet_note) return h("div", { className: "actions" }, h("button", { className: "link", onclick: begin }, t.vetEdit), !rep.vet_note_info && S.ai && h("button", { className: "link", onclick: act(async () => { const r = await api("PUT", "vet/" + rep.id, { note: rep.vet_note }); if (r.error) return err(r.error); }) }, t.vetCompare));
+  if (!open && hasPrinted) return h("button", { className: "link", onclick: begin }, t.vetAdd);
+  if (!open) vetDraft = { id: rep.id, text: "" };
+  const box = h("textarea", { id: "vn", maxLength: 2000, placeholder: t.vetHint, value: vetDraft.text, oninput: (e) => (vetDraft.text = e.target.value) });
+  return h("form", { className: "vetform", onsubmit: act(async (b) => { b.textContent = t.saving; const r = await api("PUT", "vet/" + rep.id, { note: box.value }); vetDraft = null; if (r.error) return t.vetSavedOnly + err(r.error); }) },
+    h("label", { htmlFor: "vn" }, t.vetAsk), !hasPrinted && h("p", { className: "muted" }, t.vetAskHelp), box,
+    h("div", { className: "actions" }, h("button", { className: "btn" }, t.vetSave), S.ai && h("button", { type: "button", className: "btn alt", onclick: (e) => dictate(e.currentTarget, (x) => { box.value = vetDraft.text = joinText(box.value, x); }) }, t.vetSpeak), hasPrinted && h("button", { type: "button", className: "link", onclick: () => { vetDraft = null; render(); } }, t.cancel)));
+}
 function notesView() {
   const c = labNotes(); if (!c || !c.total) return null;
-  const days = Math.round((Date.parse(S.today) - Date.parse(c.date)) / 864e5);
+  const days = Math.round((Date.parse(S.today) - Date.parse(c.date)) / 864e5), v = c.vet, day = S.reports.filter((r) => r.status === "confirmed" && r.report_date === c.date), unread = day.filter((r) => r.has_file && !r.vet_info), said = v.printed.length + v.told.length > 0;
+  const own = v.told[0] ?? day[0], loose = v.missed.length + v.conflicts.length;
   return h("section", { className: "panel" }, h("h2", { className: "verdict" }, c.outside ? t.nt_some(c.outside, c.total) : t.nt_ok(c.total)), h("p", { className: "muted" }, t.nt_date(fmtFull(c.date), days)),
-    c.items.map((i) => h("div", { className: "note " + i.level }, h("p", {}, h("b", {}, i.values.map((x) => `${x.name} ${x.qualifier ?? ""}${x.value}${oor(x) > 0 ? " ▲" : oor(x) < 0 ? " ▼" : ""}`).join(lang === "zh" ? "、" : ", "))), i.level === "soon" && h("p", { className: "oor" }, "! ", t.nt_soon), h("p", {}, i[lang]))),
+    h("h3", {}, t.vetSaid),
+    v.printed.map(({ vet_info: i }) => h("div", { className: "note vet" }, h("p", {}, i[lang] || i.original), h("p", { className: "muted" }, i.author ? t.vetBy(i.author) : t.vetPrinted), h("details", {}, h("summary", {}, t.vetOriginal), h("p", { lang: "en" }, i.original)))),
+    v.told.map((r) => h("div", { className: "note vet" }, h("p", { className: "keep" }, r.vet_note), h("p", { className: "muted" }, t.vetTold))),
+    unread.length > 0 && S.ai && !S.demo && h("div", {}, h("p", { className: "muted" }, t.vetUnread), h("button", { className: "btn alt", onclick: act(async (b) => { b.textContent = t.vetReading; for (const r of unread) await api("POST", "vet/" + r.id); }, t.vetReadDone) }, t.vetRead)),
+    (said || !unread.length || !S.ai) && vetBox(own, said),
+    v.follow_ups.length > 0 && h("div", {}, h("h3", {}, t.vetNext), h("ul", {}, v.follow_ups.map((f) => h("li", {}, f[lang] || f.en)))),
+    v.known && (loose ? h("div", { className: "state soft_check" }, h("b", { "aria-hidden": "true" }, "?"), h("div", {}, h("b", {}, t.gapTitle), v.missed.map((i) => h("p", {}, t.gapMissed(names(i.values)))), v.conflicts.map((q) => h("p", {}, t.gapConflict(q.x.name, t["says_" + q.says], `${q.x.qualifier ?? ""}${q.x.value} ${q.x.unit}`, t["says_" + q.is]))), h("p", {}, t.gapHelp))) : c.outside > 0 && h("div", { className: "state" }, h("b", { "aria-hidden": "true" }, "✓"), h("span", {}, t.gapNone))),
+    c.items.length > 0 && h("details", { open: !v.known }, h("summary", {}, t.nt_each), c.items.map((i) => h("div", { className: "note" + (i.vet === "missed" ? " ask" : "") }, h("p", {}, h("b", {}, names(i.values)), i.vet && i.vet !== "minor" && h("span", { className: "muted" }, "  " + t["iv_" + i.vet])), h("p", {}, i[lang])))),
+    v.printed.some((r) => r.vet_info.remarks) && h("details", {}, h("summary", {}, t.vetRemarks), v.printed.filter((r) => r.vet_info.remarks).map(({ vet_info: i }) => h("p", { className: "keep muted" }, (lang === "zh" && i.remarks_zh) || i.remarks))),
     c.weight && h("p", {}, t.nt_weight), h("p", { className: "muted" }, t.nt_foot));
 }
 
@@ -252,7 +294,7 @@ function signin(e) {
   const p = h("input", { id: "pc", type: "password", autocomplete: "current-password", required: true });
   return h("form", { className: "signin", onsubmit: act(() => api("POST", "login", { passcode: p.value }), "") }, h("div", { className: "panel" }, h("h1", {}, "MultiGuard Diary"), h("p", { className: "muted" }, e ? err(e) : t.signinHelp), h("div", {}, h("label", { htmlFor: "pc" }, t.passcode), p), h("div", { className: "actions" }, h("button", { className: "btn" }, t.signin), h("a", { href: "/demo" }, t.openDemo))));
 }
-function go(x) { if (rec) return; tab = x; reviewing = null; render(); scrollTo(0, 0); }
+function go(x) { if (rec) return; vetDraft = null; tab = x; reviewing = null; render(); scrollTo(0, 0); }
 let bootError = null;
 function render() {
   t = T[lang]; document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";

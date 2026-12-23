@@ -79,3 +79,17 @@ test("notes: normal results, lone BUN, in-range drift across clinics", () => {
 test("a reticulocyte percentage is not mixed with the absolute count", () => {
   assert.equal(lab({ name: "Absolute Retic", value: 11.4, unit: "x109/L" })!.code, "RETIC"); assert.equal(lab({ code: "RETIC", name: "Retic", value: 0.4, unit: "%" })!.code, "OTHER");
 });
+test("the vet's comments lead; only gaps and contradictions are raised", () => {
+  const info = (mentions: [string, string][], nothing_else = false) => ({ has_interpretation: true, author: "", original: "x", en: "x", zh: "x", mentions: mentions.map(([code, says]) => ({ code, name: code, says })), nothing_else, follow_ups: [], remarks: "", remarks_zh: "" });
+  // Shape of a real pathology report: one file for blood cells, one for chemistry.
+  const cells = rep("2026-12-08", [["RBC", 11.4, "x1012/L", 5, 10], ["Haematocrit", 0.62, "L/L", 0.24, 0.45], ["Absolute Retic", 11.4, "x109/L", 19, 107]]), chem = rep("2026-12-08", [["Creatinine", 183, "umol/L", 70, 159], ["Phosphate", 1.17, "mmol/L", 1.3, 2.8], ["Potassium", 3.3, "mmol/L", 3.5, 5]]);
+  const run = (a: object, b: object) => comment([{ ...cells, ...a }, { ...chem, ...b }]).vet, missed = (v: any) => v.missed.flatMap((i: any) => i.values.map((x: any) => x.code));
+  assert.equal(run({}, {}).known, false);
+  const cellsSaid = { vet_info: info([["HCT", "high"]], true) };
+  assert.deepEqual(missed(run(cellsSaid, { vet_info: info([["CREA", "high"], ["PHOS", "low"]]) })), ["K"]);
+  assert.deepEqual(missed(run(cellsSaid, {})), ["CREA", "PHOS", "K"]); // "nothing else" on one file does not cover the other
+  assert.deepEqual(missed(run(cellsSaid, { vet_note: "all fine", vet_note_info: info([], true) })), []);
+  assert.equal(run(cellsSaid, { vet_note: "not compared yet", vet_note_info: null }).known, false);
+  const wrong = run(cellsSaid, { vet_info: info([["CREA", "normal"], ["PHOS", "low"], ["K", "low"]]) });
+  assert.deepEqual(missed(wrong), []); assert.deepEqual(wrong.conflicts.map((c: any) => [c.x.code, c.says, c.is]), [["CREA", "normal", "high"]]);
+});

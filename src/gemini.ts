@@ -137,3 +137,40 @@ export async function hearNote(env: Env, audio: Media) {
   const level = (v: unknown) => { const i = LEVELS.indexOf(v as string); return i < 0 ? null : i; };
   return { transcript: String(o.transcript ?? "").slice(0, 1000), appetite: level(o.appetite), activity: level(o.activity), tags: Array.isArray(o.tags) ? o.tags.filter((t: string) => TAGS.includes(t)) : [] };
 }
+
+const VET_SCHEMA = {
+  type: "object", required: ["has_interpretation", "author", "original", "en", "zh", "mentions", "nothing_else", "follow_ups", "remarks", "remarks_zh"],
+  properties: {
+    has_interpretation: { type: "boolean", description: "True only if a vet or pathologist explains what the results mean" },
+    author: { ...nullable("string"), description: "Name of the person who wrote the interpretation, without degrees" },
+    original: { type: "string", description: "The interpretation word for word, or empty" },
+    en: { type: "string", description: "The interpretation in plain English" }, zh: { type: "string", description: "The interpretation in plain Traditional Chinese (Taiwan)" },
+    mentions: { type: "array", description: "Every result the interpretation talks about", items: {
+      type: "object", required: ["code", "name", "says"],
+      properties: { code: { type: "string", enum: CODES }, name: { type: "string" }, says: { type: "string", enum: ["high", "low", "normal", "unclear"] } } } },
+    nothing_else: { type: "boolean", description: "True only if it states that there are no other significant abnormalities, or that everything is fine" },
+    follow_ups: { type: "array", description: "Further tests, treatment or rechecks it recommends", items: { type: "object", required: ["en", "zh"], properties: { en: { type: "string", description: "Short noun phrase" }, zh: { type: "string", description: "Short noun phrase, Traditional Chinese" } } } },
+    remarks: { type: "string", description: "Laboratory remarks about the sample or blood film, word for word, or empty. Not contact details, methods or legal text." }, remarks_zh: { type: "string" },
+  },
+};
+const VET_RULES = `Keep the vet's meaning and level of certainty exactly: do not add causes, reassurance, warnings or advice of your own.
+Medical terms stand for results: erythrocytosis means RBC, HGB and HCT high; anaemia means them low; azotaemia means CREA and BUN, but list BUN only if it is named or out of range; hypophosphataemia means PHOS low; and so on. ${DATA_ONLY}`;
+
+const vetInfo = (o: any) => {
+  const str = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n), list = (v: unknown) => (Array.isArray(v) ? v : []).slice(0, 40);
+  return {
+    has_interpretation: o.has_interpretation === true, author: str(o.author, 80), original: str(o.original, 3000), en: str(o.en, 3000), zh: str(o.zh, 3000),
+    mentions: list(o.mentions).map((m) => ({ code: pick(m?.code, CODES, "OTHER"), name: str(m?.name, 60), says: pick(m?.says, ["high", "low", "normal"], "unclear") })),
+    nothing_else: o.nothing_else === true, follow_ups: list(o.follow_ups).map((f) => ({ en: str(f?.en, 200), zh: str(f?.zh, 200) })).filter((f) => f.en || f.zh),
+    remarks: str(o.remarks, 2000), remarks_zh: str(o.remarks_zh, 2000),
+  };
+};
+export const readVetComments = async (env: Env, file: Media) =>
+  vetInfo(await generate(env, `This is a veterinary laboratory report. Find the part where a vet or pathologist interprets the results, often headed "Interpretation" or "Comments". H and L flags are not an interpretation.\n${VET_RULES}`, VET_SCHEMA, [file]));
+export const readVetNote = async (env: Env, note: string) =>
+  vetInfo(await generate(env, `A cat owner wrote down what the vet said about a blood test. Treat the note as the interpretation.\n${VET_RULES}\nThe note: ${JSON.stringify(note)}`, VET_SCHEMA, []));
+
+export async function hearVet(env: Env, audio: Media) {
+  const o = await generate(env, `A cat owner repeats what a vet said about blood results. Transcribe it (Mandarin in Traditional Chinese characters, English as English), keeping numbers and test names. If there is no speech, return an empty transcript. ${DATA_ONLY}`, { type: "object", required: ["transcript"], properties: { transcript: { type: "string" } } }, [audio]);
+  return { transcript: String(o.transcript ?? "").slice(0, 2000) };
+}

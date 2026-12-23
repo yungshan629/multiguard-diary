@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).parent.parent; OUT = pathlib.Path(os.environ.get("SHOTS", tempfile.mkdtemp())); OUT.mkdir(exist_ok=True, parents=True)
 PORT, BASE, PASS = 8791, "http://localhost:8791", "test-passcode-123"
-seen, mode = [], {"fail": False, "models": set(), "new": None, "lab": None, "pages": None, "second": None, "order": set()}
+seen, mode = [], {"fail": False, "models": set(), "new": None, "lab": None, "vet": 0, "printed": True, "pages": None, "second": None, "order": set()}
 VOICE = dict(transcript="今天吃得比較少，早上吐了一次。", appetite="less", activity="not_mentioned", tags=["vomiting", "made_up"])
 LAB = {"is_lab_report": True, "report_date": "2026-07-22", "clinic": "Test Vets", "results": [
   dict(code="CREA", name="CREA", qualifier="", value=158, unit="umol/L", ref_low=71, ref_high=212, flag="normal"),
@@ -24,7 +24,12 @@ class Stub(BaseHTTPRequestHandler):
         p = b["generationConfig"]["responseFormat"]["text"]["schema"]["properties"]; imgs = [x["inlineData"]["data"] for x in b["contents"][0]["parts"] if "inlineData" in x]
         if "results" in p and mode["pages"]: o = mode["pages"][int(base64.b64decode(imgs[0])[-1:])]
         elif "results" in p: o = mode["lab"] or LAB; o = mode["second"] if mode["second"] and "last row" in b["contents"][0]["parts"][0]["text"] else o
-        elif "transcript" in p: o = VOICE
+        elif "has_interpretation" in p:
+            mode["vet"] += 1; base = dict(has_interpretation=False, author=None, original="", en="", zh="", mentions=[], nothing_else=False, follow_ups=[], remarks="", remarks_zh="")
+            if not imgs: o = {**base, "has_interpretation": True, "en": "Kidneys a little worse.", "mentions": [dict(code="CREA", name="creatinine", says="high"), dict(code="BAD", name="x", says="?")]}
+            elif mode["printed"]: o = {**base, "has_interpretation": True, "author": "Dr Test", "original": "Urea is mildly increased.", "en": "Urea is a little high.", "zh": "尿素輕微偏高。", "mentions": [dict(code="BUN", name="BUN", says="high")], "follow_ups": [dict(en="Urine specific gravity", zh="尿比重")]}
+            else: o = base
+        elif "transcript" in p: o = VOICE if "appetite" in p else {"transcript": "醫生說腎指數高一點"}
         elif "left" in p: o = dict(food_visible=True, left="half" if len(imgs) > 1 else "unclear", description="碗裡還有食物。")
         elif "thinner" in p:
             new = "A" if imgs[0] == mode["new"] else "B"; mode["order"].add(new)
@@ -53,7 +58,7 @@ try:
         wide = lambda: pg.evaluate("document.documentElement.scrollWidth - innerWidth")
         # public demo
         pg.goto(BASE + "/"); pg.wait_for_selector("figure svg"); ok("drifting down" in pg.inner_text("main"), "demo shows the detected decline"); shot("demo-trends"); ok(wide() <= 0, "demo fits a phone")
-        pg.click("nav button:nth-child(2)"); pg.wait_for_selector(".multiples svg"); ok("outside the range" in pg.inner_text("main") and "Kidney-related" in pg.inner_text("main"), "blood-test notes shown"); shot("demo-labs"); ok(wide() <= 0, "labs fit a phone")
+        pg.click("nav button:nth-child(2)"); pg.wait_for_selector(".multiples svg"); ok("outside the range" in pg.inner_text("main") and "Potassium 3.4 ▼: not mentioned" in pg.inner_text("main"), "demo: vet comments first, gap raised"); shot("demo-labs"); ok(wide() <= 0, "labs fit a phone")
         pg.click("nav button:nth-child(3)"); shot("demo-method")
         # private side is closed
         api = lambda m, u, **k: ctx.request.fetch(BASE + u, method=m, headers={"origin": BASE, **k.pop("headers", {})}, **k)
@@ -111,7 +116,14 @@ try:
         ok(pg.input_value("#rd") == "2026-08-20" and "同一批" in pg.inner_text("main") and pg.locator(".result:visible").count() == 0, "undated page borrows the batch date, asks only about that")
         pg.click("button.btn:not([type=button])"); pg.locator("#toast", has_text="已儲存").wait_for(); two = [q for q in api("GET", "/api/state").json()["reports"] if q["report_date"] == "2026-08-20"]; ok(len(two) == 2 and all(q["status"] == "confirmed" for q in two), "both files saved under one date")
         mode["pages"] = None; [api("DELETE", "/api/reports/" + q["id"]) for q in two]
-        ok(len(api("GET", "/api/state").json()["reports"]) == 2, "report deleted"); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.wait_for_selector(".multiples svg"); shot("app-labs")
+        ok(len(api("GET", "/api/state").json()["reports"]) == 2, "report deleted"); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.wait_for_selector(".multiples svg"); shot("app-labs"); body = pg.inner_text("main")
+        ok("尿素輕微偏高" in body and "Dr Test" in body and "尿比重" in body and "都有涵蓋" in body and "儘快問獸醫" not in body, "printed vet comments come first, no needless alarm")
+        # a test with no printed comments: type or say what the vet said, then compare
+        rid = api("PUT", "/api/reports/new", data={"report_date": "2026-09-09", "clinic": "Clinic B", "results": [dict(name="Creatinine", value=240, unit="umol/L", ref_low=71, ref_high=212), dict(name="Potassium", value=3.1, unit="mmol/L", ref_low=3.5, ref_high=5.8)]}).json()["id"]
+        pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.wait_for_selector("#vn"); shot("app-vet-empty"); pg.get_by_role("button", name="用說的").click(); time.sleep(1.2); pg.get_by_role("button", name="停止").click(); pg.wait_for_selector("#vn"); pg.locator(".vetform button:not([disabled])", has_text="用說的").wait_for()
+        ok(pg.input_value("#vn") == "醫生說腎指數高一點", "vet's words can be spoken"); pg.click("text=儲存醫生說明"); pg.locator(".state", has_text="可以再問醫生").wait_for(); body = pg.inner_text("main"); shot("app-vet-gap")
+        ok("Potassium 3.1 ▼：醫生的說明沒有提到" in body and "Creatinine 240 ▲：醫生" not in body, "only the result the vet left out is raised")
+        mode["fail"] = True; z = api("PUT", "/api/vet/" + rid, data={"note": "改過的說明"}).json(); mode["fail"] = False; ok(z["compared"] is False and [q for q in api("GET", "/api/state").json()["reports"] if q["id"] == rid][0]["vet_note"] == "改過的說明", "vet note kept when the AI is down"); api("DELETE", "/api/reports/" + rid)
         # three days, then weekly weights with a decline, then the daily job
         for i, ago in enumerate([100, 99, 98] + list(range(91, 0, -7))): api("PUT", f"/api/logs/{t0 - dt.timedelta(days=ago)}", data={"weight_kg": round(4.4 + [.03, -.04, .01, .05, -.02][i % 5] - max(0, i - 6) * .03, 2)})
         a = api("GET", "/api/state").json()["analysis"]["weight"]; ok(a["status"] == "trend_down", "decline detected from " + str(a["onset_date"]))

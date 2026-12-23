@@ -34,6 +34,11 @@ export function demoState(today: string) {
     id: `demo-${ago}`, status: "confirmed", report_date: addDays(today, -ago), clinic, has_file: false, error: null,
     results: rows.map(([code, name, value, unit, ref_low, ref_high]) => cleanLab({ code, name, value, unit, ref_low, ref_high })!),
   });
+  // The invented vet covers the kidneys but not the potassium, so the demo shows what the comparison is for.
+  const latest = { ...rep(12, "Harbour Vets (invented)", si(224, 13.8, 1.61, 3.4, 41)), vet_note: "", vet_note_info: null, vet_info: {
+    has_interpretation: true, author: "Dr Example (invented)", original: "Mild azotaemia, which may be pre-renal (dehydration) or renal. Urine specific gravity is needed to tell these apart.",
+    en: "Creatinine and urea are mildly raised. This may be from dehydration or from the kidneys. A urine concentration test is needed to tell which.", zh: "Creatinine 和尿素輕微偏高，可能是脫水，也可能是腎臟問題，需要驗尿比重才能分辨。",
+    mentions: [{ code: "CREA", name: "Creatinine", says: "high" }, { code: "BUN", name: "Urea", says: "high" }], nothing_else: false, follow_ups: [{ en: "Urine specific gravity", zh: "尿比重" }], remarks: "", remarks_zh: "" } };
   const shot = (ago: number, thin: Verdict | null, description: string) => ({
     id: `p${ago}`, date: addDays(today, -ago), kind: "cat", url: thin === "now" ? "/demo-cat-now.svg" : "/demo-cat.svg", error: null,
     observation: { cat_visible: true, image_quality: "good", view: "side", posture: "loaf", description },
@@ -46,7 +51,7 @@ export function demoState(today: string) {
   return {
     demo: true, today, settings, logs, ai: false,
     photos, photo_signs: photoSigns([...photos].reverse().flatMap((p) => (p.comparison ? [p.comparison] : []))),
-    reports: [rep(12, "Harbour Vets (invented)", si(224, 13.8, 1.61, 3.4, 41)), rep(118, "Harbour Vets (invented)", si(171, 11.0, 1.44, 4.3, 38)), rep(260, "Clinic A (invented)", old(1.8, 29, 4.3, 4.4, 36)), rep(410, "Clinic A (invented)", old(1.7, 28, 4.1, 4.5, 40))],
+    reports: [latest, rep(118, "Harbour Vets (invented)", si(171, 11.0, 1.44, 4.3, 38)), rep(260, "Clinic A (invented)", old(1.8, 29, 4.3, 4.4, 36)), rep(410, "Clinic A (invented)", old(1.7, 28, 4.1, 4.5, 40))],
     analysis: analyseLogs(logs, settings),
   };
 }

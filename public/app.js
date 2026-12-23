@@ -215,7 +215,9 @@ async function sendReports(files) {
 }
 const nextReview = () => { reviewing = null; while (queue.length && !reviewing) { const id = queue.shift(); if (S.reports.some((r) => r.id === id && r.status === "draft")) reviewing = id; } };
 
-const labNotes = () => comment(S.reports.filter((r) => r.status === "confirmed"), { weightFalling: S.analysis.weight.status === "trend_down" });
+/** Notes for one test date, compared only with earlier tests. Without a date: the latest test. */
+const labNotes = (date) => { const all = S.reports.filter((r) => r.status === "confirmed"), latest = all[0]?.report_date; return comment(date ? all.filter((r) => r.report_date <= date) : all, { weightFalling: (!date || date === latest) && S.analysis.weight.status === "trend_down" }); };
+let labDate = null; // the test date chosen on the page, or null for the latest
 const names = (xs) => xs.map((x) => `${x.name} ${x.qualifier ?? ""}${x.value}${oor(x) > 0 ? " ▲" : oor(x) < 0 ? " ▼" : ""}`).join(lang === "zh" ? "、" : ", ");
 let vetDraft = null; // { id, text } while the vet's explanation is being written
 /** Records speech and hands the transcript to `use`. */
@@ -243,10 +245,12 @@ function vetBox(rep, hasPrinted) {
     h("div", { className: "actions" }, h("button", { className: "btn" }, t.vetSave), S.ai && h("button", { type: "button", className: "btn alt", onclick: (e) => dictate(e.currentTarget, (x) => { box.value = vetDraft.text = joinText(box.value, x); }) }, t.vetSpeak), hasPrinted && h("button", { type: "button", className: "link", onclick: () => { vetDraft = null; render(); } }, t.cancel)));
 }
 function notesView() {
-  const c = labNotes(); if (!c || !c.total) return null;
+  const dates = [...new Set(S.reports.filter((r) => r.status === "confirmed" && r.report_date).map((r) => r.report_date))]; if (!dates.includes(labDate)) labDate = null;
+  const c = labNotes(labDate); if (!c || !c.total) return null;
+  const choose = dates.length > 1 && h("div", { className: "labdate" }, h("label", { htmlFor: "ld" }, t.labDate), h("select", { id: "ld", onchange: (e) => { if (rec) return render(); labDate = e.target.value; vetDraft = null; render(); document.getElementById("ld")?.focus(); } }, dates.map((d, i) => h("option", { value: d, selected: d === c.date }, fmtFull(d) + (i ? "" : t.labLatest)))));
   const days = Math.round((Date.parse(S.today) - Date.parse(c.date)) / 864e5), v = c.vet, day = S.reports.filter((r) => r.status === "confirmed" && r.report_date === c.date), unread = day.filter((r) => r.has_file && !r.vet_info), said = v.printed.length + v.told.length > 0;
   const own = v.told[0] ?? day[0], loose = v.missed.length + v.conflicts.length;
-  return h("section", { className: "panel" }, h("h2", { className: "verdict" }, c.outside ? t.nt_some(c.outside, c.total) : t.nt_ok(c.total)), h("p", { className: "muted" }, t.nt_date(fmtFull(c.date), days)),
+  return h("section", { className: "panel" }, choose, h("h2", { className: "verdict" }, c.outside ? t.nt_some(c.outside, c.total) : t.nt_ok(c.total)), h("p", { className: "muted" }, t.nt_date(fmtFull(c.date), days)),
     h("h3", {}, t.vetSaid),
     v.printed.map(({ vet_info: i }) => h("div", { className: "note vet" }, h("p", {}, i[lang] || i.original), h("p", { className: "muted" }, i.author ? t.vetBy(i.author) : t.vetPrinted), h("details", {}, h("summary", {}, t.vetOriginal), h("p", { lang: "en" }, i.original)))),
     v.told.map((r) => h("div", { className: "note vet" }, h("p", { className: "keep" }, r.vet_note), h("p", { className: "muted" }, t.vetTold))),
@@ -294,7 +298,7 @@ function signin(e) {
   const p = h("input", { id: "pc", type: "password", autocomplete: "current-password", required: true });
   return h("form", { className: "signin", onsubmit: act(() => api("POST", "login", { passcode: p.value }), "") }, h("div", { className: "panel" }, h("h1", {}, "MultiGuard Diary"), h("p", { className: "muted" }, e ? err(e) : t.signinHelp), h("div", {}, h("label", { htmlFor: "pc" }, t.passcode), p), h("div", { className: "actions" }, h("button", { className: "btn" }, t.signin), h("a", { href: "/demo" }, t.openDemo))));
 }
-function go(x) { if (rec) return; vetDraft = null; tab = x; reviewing = null; render(); scrollTo(0, 0); }
+function go(x) { if (rec) return; vetDraft = null; labDate = null; tab = x; reviewing = null; render(); scrollTo(0, 0); }
 let bootError = null;
 function render() {
   t = T[lang]; document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";

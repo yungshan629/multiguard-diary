@@ -123,6 +123,10 @@ try:
         pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.wait_for_selector("#vn"); shot("app-vet-empty"); pg.get_by_role("button", name="用說的").click(); time.sleep(1.2); pg.get_by_role("button", name="停止").click(); pg.wait_for_selector("#vn"); pg.locator(".vetform button:not([disabled])", has_text="用說的").wait_for()
         ok(pg.input_value("#vn") == "醫生說腎指數高一點", "vet's words can be spoken"); pg.click("text=儲存醫生說明"); pg.locator(".state", has_text="可以再問醫生").wait_for(); body = pg.inner_text("main"); shot("app-vet-gap")
         ok("Potassium 3.1 ▼：醫生的說明沒有提到" in body and "Creatinine 240 ▲：醫生" not in body, "only the result the vet left out is raised")
+        # an older test keeps its own comments, and they stay reachable after a newer upload
+        old = [r for r in api("GET", "/api/state").json()["reports"] if (r["vet_info"] or {}).get("has_interpretation")][0]["report_date"]
+        pg.select_option("#ld", old); body = pg.inner_text("main"); shot("app-vet-old"); ok("尿素輕微偏高" in body and "醫生說腎指數高一點" not in body, "older test shows its own vet comments")
+        pg.select_option("#ld", "2026-09-09"); ok("醫生說腎指數高一點" in pg.inner_text("main"), "back to the latest test")
         mode["fail"] = True; z = api("PUT", "/api/vet/" + rid, data={"note": "改過的說明"}).json(); mode["fail"] = False; ok(z["compared"] is False and [q for q in api("GET", "/api/state").json()["reports"] if q["id"] == rid][0]["vet_note"] == "改過的說明", "vet note kept when the AI is down"); api("DELETE", "/api/reports/" + rid)
         # three days, then weekly weights with a decline, then the daily job
         for i, ago in enumerate([100, 99, 98] + list(range(91, 0, -7))): api("PUT", f"/api/logs/{t0 - dt.timedelta(days=ago)}", data={"weight_kg": round(4.4 + [.03, -.04, .01, .05, -.02][i % 5] - max(0, i - 6) * .03, 2)})

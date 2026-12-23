@@ -83,3 +83,4 @@ img.plot{width:100%;height:auto;display:block;background:#fff}
 .pick button{min-height:52px;padding:6px 4px;border:1px solid var(--axis);background:none;border-radius:4px;cursor:pointer;line-height:1.25} .pick button[aria-pressed=true]{background:var(--brand);color:var(--brand-ink);border-color:var(--brand);font-weight:700}
 .busy{padding:10px 12px;background:var(--soft);border-radius:4px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:460px} .pair img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;background:var(--soft);display:block} .pair figcaption{margin-top:4px}
+.labdate{margin-bottom:16px} .labdate select{margin-top:6px}

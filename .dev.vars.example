@@ -1,0 +1,4 @@
+# Copy to .dev.vars for local development. Never commit .dev.vars.
+APP_PASSCODE=choose-a-long-passphrase
+SESSION_SECRET=paste-a-random-32-byte-hex-string
+GEMINI_API_KEY=

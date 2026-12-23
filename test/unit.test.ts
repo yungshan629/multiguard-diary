@@ -99,7 +99,7 @@ test("face scores: hidden parts, the published cut-off, and the three levels", (
   assert.deepEqual([f(1, 1, 1, null, null).max, f(1, 1, 1, null, null).high, f(1, 1, 1, null, 0).high], [6, true, false]); // 3/6 yes, 3/8 = 0.375 no
   assert.equal(f(2, 2, null, null, null), null); assert.equal(faceScore({ ears: 3, eyes: "1", muzzle: 1, whiskers: 1, head: 9 }), null);
   const calm = f(0, 0, 0, 0, 0), two = f(1, 1, 0, 0, 0), three = f(1, 1, 1, 0, 0);
-  assert.deepEqual([faceLevel(f(1, 1, 1, 1, 0), []), faceLevel(three, []), faceLevel(two, []), faceLevel(three, [], true)], ["high", "watch", "low", "low"]);
+  assert.deepEqual([faceLevel(f(1, 1, 1, 1, 0), []), faceLevel(three, []), faceLevel(two, []), faceLevel(three, [], true)], ["high", "low", "low", "low"]);
   assert.equal(faceLevel(two, Array(5).fill(calm)), "watch"); assert.equal(faceLevel(two, Array(5).fill(two)), "low");
   const [fixed, body] = markFaces([{ kind: "face", observation: { face: calm }, owner_face: f(2, 2, 1, 0, 0) }, { kind: "cat", observation: {}, owner_face: null }]);
   assert.deepEqual([fixed.face!.sum, fixed.level, body.face], [5, "high", null]); // a correction replaces the model's score

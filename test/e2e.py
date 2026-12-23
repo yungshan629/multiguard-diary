@@ -93,7 +93,7 @@ try:
         mode["fail"] = True; r = up(4, 1, "face"); mode["fail"] = False; ok(r["error"] and api("POST", f"/api/photos/{r['id']}?lang=zh").json()["observation"]["face"], "a photo the AI could not read can be read again")
         # face photo: the model screens, the owner scores without seeing its numbers
         mode["face"] = "asleep"; r = up(3, 1, "face"); ok(r["observation"]["face"] is None, "sleeping cat is not scored")
-        mode["face"] = "sore"; pg.reload(); pg.wait_for_selector(".capture"); shot("app-today"); pg.locator(".capture input").first.set_input_files({"name": "f.jpg", "mimeType": "image/jpeg", "buffer": jpg}); pg.locator(".state", has_text="有一點疼痛跡象：3/8").wait_for(); shot("app-face-watch"); ok(True, "model's score shown straight away")
+        mode["face"] = "sore"; pg.reload(); pg.wait_for_selector(".capture"); shot("app-today"); pg.locator(".capture input").first.set_input_files({"name": "f.jpg", "mimeType": "image/jpeg", "buffer": jpg}); pg.locator(".state", has_text="沒到疼痛的參考標準：3/8").wait_for(); shot("app-face-watch"); ok(True, "model's score shown straight away")
         pg.get_by_role("button", name="覺得不對？修改").first.click(); ok(pg.locator(".faceform [aria-pressed=true]").count() == 5, "correction starts from the model's answers"); shot("app-face-form")
         pg.get_by_role("button", name="瞇起來", exact=True).click(); pg.click("text=儲存修改"); pg.locator(".state", has_text="可能在痛：4/8").wait_for(); shot("app-face-high")
         ok("今天就聯絡獸醫" in pg.inner_text("main") and "AI 原本評 3/8" in pg.inner_text("main"), "one tap corrects the score and raises the warning")

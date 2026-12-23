@@ -25,7 +25,7 @@ async function settings(env: Env): Promise<Record<string, string>> {
 async function state(env: Env) {
   const [l, s, photos, reports, results] = await Promise.all([
     logs(env), settings(env),
-    env.DB.prepare("SELECT id, date, kind, observation, comparison, owner_face, error FROM photos ORDER BY date DESC, created_at DESC LIMIT 120").all<any>(),
+    env.DB.prepare("SELECT id, date, kind, observation, comparison, owner_face, error FROM photos WHERE kind <> 'album' ORDER BY date DESC, created_at DESC LIMIT 120").all<any>(),
     env.DB.prepare("SELECT id, status, report_date, clinic, error, raw_extraction, vet_info, vet_note, vet_note_info, file_key IS NOT NULL AS has_file FROM lab_reports ORDER BY report_date DESC, created_at DESC").all<any>(),
     env.DB.prepare("SELECT * FROM lab_results ORDER BY report_id, position").all<any>(),
   ]);
@@ -103,14 +103,24 @@ const load = async (env: Env, p: { file_key: string; mime: string }): Promise<Me
 };
 
 async function addPhoto(req: Request, env: Env, url: URL) {
-  const date = url.searchParams.get("date"), lang = url.searchParams.get("lang") ?? "zh", asked = url.searchParams.get("kind") ?? "", kind = ["bowl", "face"].includes(asked) ? asked : "cat";
+  const date = url.searchParams.get("date"), lang = url.searchParams.get("lang") ?? "zh", asked = url.searchParams.get("kind") ?? "", kind = ["bowl", "face", "album"].includes(asked) ? asked : "cat";
   if (!isDate(date) || date > addDays(localDate(env.TIMEZONE), 1)) throw new HttpError(400, "bad_date");
   const file = await upload(req, 6, "image"), id = crypto.randomUUID(), file_key = `photos/${id}.${EXT[file.mime]}`;
   await putFile(env, file_key, file.mime, file.bytes);
   await env.DB.prepare("INSERT INTO photos (id, date, kind, file_key, mime, created_at) VALUES (?,?,?,?,?,?)").bind(id, date, kind, file_key, file.mime, new Date().toISOString()).run();
+  if (kind === "album") return { id, kind, error: null }; // for keeping only: never sent to the model
   // The photo is already safe; a failed reading must not lose it.
   return readPhoto(env, { id, date: date as string, kind }, file, lang);
 }
+
+/** The photo wall: every picture of the cat, newest first, a page at a time. Bowls are left out. */
+async function album(env: Env, offset: number) {
+  const [page, total] = await env.DB.batch<any>([
+    env.DB.prepare("SELECT id, date, kind, json_extract(observation, '$.description') AS description FROM photos WHERE kind <> 'bowl' ORDER BY date DESC, created_at DESC, id LIMIT 60 OFFSET ?").bind(offset),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM photos WHERE kind <> 'bowl'")]);
+  return { photos: page.results.map((p: any) => ({ ...p, url: `/api/files/photo/${p.id}`, thumb: `/api/files/thumb/${p.id}` })), total: total.results[0].n };
+}
+const thumbKey = (id: string) => `thumbs/${id}.jpg`;
 
 /** Tries again on a stored photo, for when the AI was busy or out of quota. */
 async function rereadPhoto(env: Env, id: string, lang: string) {
@@ -242,6 +252,7 @@ async function remove(env: Env, table: "photos" | "lab_reports", id: string) {
   if (!row) throw new HttpError(404, "not_found");
   await env.DB.batch([...(table === "lab_reports" ? [env.DB.prepare("DELETE FROM lab_results WHERE report_id = ?").bind(id)] : []), env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id)]);
   if (row.file_key) await deleteFile(env, row.file_key);
+  if (table === "photos") await deleteFile(env, thumbKey(id));
 }
 
 async function api(req: Request, env: Env): Promise<Response> {
@@ -285,6 +296,14 @@ async function api(req: Request, env: Env): Promise<Response> {
       if (!done.meta.changes) throw new HttpError(404, "not_found");
       break;
     }
+    case "GET album": return Response.json(await album(env, Math.max(0, Math.trunc(Number(url.searchParams.get("offset"))) || 0)));
+    case "PUT thumbs": { // a small copy for the photo wall, made in the browser
+      const small = await upload(req, 0.3, "image");
+      if (small.mime !== "image/jpeg") throw new HttpError(415, "bad_file_type");
+      if (!(await env.DB.prepare("SELECT 1 FROM photos WHERE id = ?").bind(b ?? "").first())) throw new HttpError(404, "not_found");
+      await deleteFile(env, thumbKey(b)); await putFile(env, thumbKey(b), small.mime, small.bytes);
+      break;
+    }
     case "DELETE photos": await remove(env, "photos", b); break;
     case "POST reports": return Response.json(b ? await rereadReport(env, b) : await addReport(req, env));
     case "POST vet": await rereadVet(env, b); break;
@@ -292,7 +311,9 @@ async function api(req: Request, env: Env): Promise<Response> {
     case "PUT reports": { const body = await json(); return Response.json(await confirmReport(env, b, { ...body, manual: b === "new" })); }
     case "DELETE reports": await remove(env, "lab_reports", b); break;
     case "GET files": {
-      const row = await env.DB.prepare(`SELECT file_key, mime FROM ${b === "photo" ? "photos" : "lab_reports"} WHERE id = ?`).bind(c ?? "").first<{ file_key: string | null; mime: string }>();
+      const small = b === "thumb" ? await getFile(env, thumbKey(c ?? "")) : null;
+      if (small) return new Response(small, { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=604800" } });
+      const row = await env.DB.prepare(`SELECT file_key, mime FROM ${b === "photo" || b === "thumb" ? "photos" : "lab_reports"} WHERE id = ?`).bind(c ?? "").first<{ file_key: string | null; mime: string }>();
       const o = row?.file_key ? await getFile(env, row.file_key) : null;
       if (!o) throw new HttpError(404, "not_found");
       return new Response(o, { headers: { "content-type": row!.mime, "cache-control": "private, max-age=3600" } });

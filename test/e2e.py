@@ -61,7 +61,7 @@ try:
         # public demo
         pg.goto(BASE + "/"); pg.wait_for_selector("figure svg"); ok("drifting down" in pg.inner_text("main"), "demo shows the detected decline"); shot("demo-trends"); ok(wide() <= 0, "demo fits a phone")
         pg.click("nav button:nth-child(2)"); pg.wait_for_selector(".multiples svg"); ok("outside the range" in pg.inner_text("main") and "Potassium 3.4 ▼: not mentioned" in pg.inner_text("main"), "demo: vet comments first, gap raised"); shot("demo-labs"); ok(wide() <= 0, "labs fit a phone")
-        pg.click("nav button:nth-child(3)"); shot("demo-method")
+        pg.click("nav button:nth-child(3)"); pg.wait_for_selector(".wall img"); shot("demo-album"); ok(wide() <= 0, "photo wall fits a phone"); pg.click("nav button:nth-child(4)"); shot("demo-method")
         # private side is closed
         api = lambda m, u, **k: ctx.request.fetch(BASE + u, method=m, headers={"origin": BASE, **k.pop("headers", {})}, **k)
         for m, u in [("GET", "/api/state"), ("GET", "/api/export"), ("PUT", "/api/logs/2026-01-01"), ("GET", "/api/files/report/x"), ("POST", "/api/reports")]: ok(api(m, u).status == 401, f"signed out: {m} {u} refused")
@@ -99,6 +99,14 @@ try:
         ok("今天就聯絡獸醫" in pg.inner_text("main") and "AI 原本評 3/8" in pg.inner_text("main"), "one tap corrects the score and raises the warning")
         fid = [q for q in api("GET", "/api/state").json()["photos"] if q["owner_face"]][0]["id"]; ok(api("PUT", "/api/photos/" + fid, data={"parts": {"ears": 2}}).status == 400, "too few parts refused")
         pg.click("nav button:nth-child(2)"); pg.wait_for_selector("pre"); ok("4/8 (0.50), corrected by me" in pg.inner_text("pre"), "face score reaches the vet summary"); shot("app-face-trend")
+        # photo wall: old pictures are filed under the day they were taken and never reach the model
+        import struct
+        ex = b"Exif\0\0MM\0*\0\0\0\x08" + struct.pack(">HHHLLL", 1, 0x8769, 4, 1, 26, 0) + struct.pack(">HHHLLL", 1, 0x9003, 2, 20, 44, 0) + b"2019:05:04 10:00:00\0"
+        old_jpg = jpeg(6); old_jpg = old_jpg[:2] + b"\xff\xe1" + struct.pack(">H", len(ex) + 2) + ex + old_jpg[2:]
+        kept = set(mode["models"]); mode["models"].clear(); n0 = api("GET", "/api/album").json()["total"]; pg.click("nav button:nth-child(4)"); pg.wait_for_selector(".wall img"); pg.set_input_files("#af", [{"name": f"{i}.jpg", "mimeType": "image/jpeg", "buffer": b} for i, b in enumerate([old_jpg, jpeg(7)])]); pg.locator("#toast", has_text="加入了 2 張").wait_for(); pg.locator("h3", has_text="2019年5月").wait_for(); shot("app-album")
+        al = api("GET", "/api/album").json(); ok(al["total"] == n0 + 2 and al["photos"][-1]["date"] == "2019-05-04" and not mode["models"], "old photo filed by its own date, not sent to the AI"); mode["models"] |= kept; ok(all(p["kind"] != "bowl" for p in al["photos"]) and not any(p["kind"] == "album" for p in api("GET", "/api/state").json()["photos"]), "wall and analysis stay apart")
+        th = api("GET", al["photos"][-1]["thumb"]); ok(th.ok and b"Exif" not in api("GET", al["photos"][-1]["url"]).body(), "small copy served, EXIF dropped"); ok(ctx.browser.new_context().request.get(BASE + al["photos"][-1]["thumb"]).status == 401, "photos need sign-in")
+        pg.locator(".wall button").last.click(); pg.wait_for_selector("dialog[open] img"); shot("app-album-open", False); pg.locator("dialog button", has_text="刪除").click(); pg.locator("dialog .danger").click(); pg.locator("dialog").wait_for(state="detached"); ok(api("GET", al["photos"][-1]["thumb"]).status == 404 and api("GET", "/api/album").json()["total"] == n0 + 1, "deleting removes both copies")
         pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.set_input_files("#rf", {"name": "r.pdf", "mimeType": "application/pdf", "buffer": data}); pg.wait_for_selector(".result"); shot("app-review")
         ok(seen[-1]["contents"][0]["parts"][1]["inlineData"]["mimeType"] == "application/pdf", "PDF sent for reading"); ok("小數點" in pg.inner_text("main"), "lost decimal point is flagged"); ok(not pg.query_selector("main img"), "report text cannot inject HTML")
         ok(api("GET", "/api/state").json()["reports"][0]["status"] == "draft", "nothing confirmed yet")
@@ -143,7 +151,7 @@ try:
         for i, ago in enumerate([100, 99, 98] + list(range(91, 0, -7))): api("PUT", f"/api/logs/{t0 - dt.timedelta(days=ago)}", data={"weight_kg": round(4.4 + [.03, -.04, .01, .05, -.02][i % 5] - max(0, i - 6) * .03, 2)})
         a = api("GET", "/api/state").json()["analysis"]["weight"]; ok(a["status"] == "trend_down", "decline detected from " + str(a["onset_date"]))
         urllib.request.urlopen(BASE + "/cdn-cgi/handler/scheduled").read(); ex = api("GET", "/api/export").json(); ok(len(ex["alerts"]) >= 1, "alert history kept, export works")
-        api("PUT", "/api/settings", data={"cat_name": "測試貓", "ref_weight": "4.4", "scale": "pet"}); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(2)"); pg.wait_for_selector("figure svg"); shot("app-trends"); ok("給獸醫的摘要" in pg.inner_text("main") and "Questions I would like to ask" in pg.inner_text("main"), "vet summary with questions"); pg.click("nav button:nth-child(4)"); shot("app-settings"); ok(wide() <= 0, "settings fit a phone")
+        api("PUT", "/api/settings", data={"cat_name": "測試貓", "ref_weight": "4.4", "scale": "pet"}); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(2)"); pg.wait_for_selector("figure svg"); shot("app-trends"); ok("給獸醫的摘要" in pg.inner_text("main") and "Questions I would like to ask" in pg.inner_text("main"), "vet summary with questions"); pg.click("nav button:nth-child(5)"); shot("app-settings"); ok(wide() <= 0, "settings fit a phone")
         pg.set_viewport_size({"width": 1200, "height": 900}); pg.emulate_media(color_scheme="dark"); pg.goto(BASE + "/demo"); pg.wait_for_selector("figure svg"); f = pg.locator("figure svg").first.bounding_box(); pg.mouse.move(f["x"] + f["width"] * .7, f["y"] + 100); shot("demo-desktop-dark", False)
         pg.goto(BASE + "/app"); pg.wait_for_selector("nav"); pg.click(".top .link:last-child"); pg.wait_for_selector("#pc"); ok(api("GET", "/api/state").status == 401, "sign out")
         codes = [api("POST", "/api/login", data={"passcode": "no"}).status for _ in range(9)]; ok(codes[-1] == 429, "repeated guesses are blocked")

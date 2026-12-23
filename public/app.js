@@ -38,6 +38,61 @@ async function shrink(file, max, q) {
   return new Promise((ok) => c.toBlob(ok, "image/jpeg", q));
 }
 
+/** Stores a photo and its small copy. Bowls stay small; pictures of the cat are kept large enough to look at. */
+async function storePhoto(file, kind, date) {
+  const r = await api("POST", `photos?date=${date}&kind=${kind}&lang=${lang}`, await shrink(file, kind === "bowl" ? 1280 : 2048, 0.85), "image/jpeg");
+  if (kind !== "bowl") await shrink(file, 400, 0.75).then((s) => api("PUT", "thumbs/" + r.id, s, "image/jpeg")).catch(() => {}); // the wall falls back to the large one
+  album = null; return r;
+}
+/** The day a picture was taken: from its EXIF data if it has any, otherwise the file's date. */
+async function takenOn(file) {
+  try {
+    const v = new DataView(await file.slice(0, 131072).arrayBuffer()), text = (o, n) => String.fromCharCode(...new Uint8Array(v.buffer, o, n));
+    for (let i = 2; v.getUint8(i) === 0xff; i += 2 + v.getUint16(i + 2)) {
+      if (v.getUint8(i + 1) !== 0xe1 || text(i + 4, 4) !== "Exif") continue;
+      const base = i + 10, le = v.getUint16(base) === 0x4949, find = (ifd, tag) => { for (let k = 0, n = v.getUint16(ifd, le); k < n; k++) if (v.getUint16(ifd + 2 + k * 12, le) === tag) return base + v.getUint32(ifd + 10 + k * 12, le); throw 0; };
+      const d = text(find(find(base + v.getUint32(base + 4, le), 0x8769), 0x9003), 10).replaceAll(":", "-");
+      if (/^(19|20)\d\d-[01]\d-[0-3]\d$/.test(d) && d <= S.today) return d;
+    }
+  } catch { /* no usable EXIF */ }
+  const d = new Date(file.lastModified), iso = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+  return iso <= S.today ? iso : S.today;
+}
+
+/* ---------- photo wall ---------- */
+let album = null, albumBusy = ""; // { photos, total } once loaded
+async function loadAlbum() {
+  try {
+    if (S.demo) { const photos = S.photos.filter((p) => p.kind !== "bowl").map((p) => ({ ...p, thumb: p.url, description: p.observation?.description })); album = { photos, total: photos.length }; }
+    else { const more = await api("GET", "album?offset=" + (album?.photos.length ?? 0)); album = { photos: [...(album?.photos ?? []), ...more.photos], total: more.total }; }
+  } catch (x) { album ??= { photos: [], total: 0 }; toast(err(x.message), 6000); }
+  if (tab === "album") keepPlace();
+}
+async function addToAlbum(files) {
+  const bad = []; let n = 0;
+  for (const f of files) { albumBusy = t.albumAdding(++n, files.length); if (tab === "album") keepPlace(); try { await storePhoto(f, "album", await takenOn(f)); } catch (x) { bad.push(`${f.name}: ${err(x.message)}`); if (x.message === "signed_out") return; } }
+  albumBusy = ""; album = null; if (tab === "album") render(); toast(bad.length ? bad.join("\n") : t.albumAdded(files.length), bad.length ? 12000 : 4000);
+}
+function openPhoto(i) {
+  const d = h("dialog", { className: "viewer", "aria-label": t.photo, onclose: () => d.remove(), onclick: (e) => e.target === d && d.close(), onkeydown: (e) => { if (e.key === "ArrowLeft") show(i - 1); if (e.key === "ArrowRight") show(i + 1); } });
+  const show = (to) => {
+    const p = album.photos[to]; if (!p) return; i = to; const armed = h("button", { type: "button", className: "btn danger" }, t.remove);
+    armed.onclick = async () => { if (!armed.dataset.on) { armed.dataset.on = 1; armed.textContent = t.removeAsk; return; } armed.disabled = true; try { await api("DELETE", "photos/" + p.id); await load(); album = null; d.close(); render(); } catch (x) { armed.disabled = false; toast(err(x.message), 6000); } };
+    d.replaceChildren(h("img", { src: p.url, alt: p.description || t.photo }), h("p", {}, h("b", {}, fmtFull(p.date))), ...(p.description ? [h("p", { className: "muted" }, p.description)] : []),
+      h("div", { className: "actions" }, h("button", { type: "button", className: "btn alt", disabled: i === 0, onclick: () => show(i - 1) }, t.newer), h("button", { type: "button", className: "btn alt", disabled: i === album.photos.length - 1, onclick: () => show(i + 1) }, t.older), h("button", { type: "button", className: "link", onclick: () => d.close() }, t.close), !S.demo && armed));
+  };
+  document.body.append(d); show(i); d.showModal();
+}
+function albumView() {
+  if (!album) loadAlbum();
+  const months = new Map(); album?.photos.forEach((p, i) => { const m = p.date.slice(0, 7); months.set(m, [...(months.get(m) ?? []), [p, i]]); });
+  const month = (m) => new Intl.DateTimeFormat(lang === "zh" ? "zh-TW" : "en-NZ", { year: "numeric", month: "long", timeZone: "UTC" }).format(new Date(m + "-01T00:00:00Z"));
+  return [!S.demo && h("section", { className: "panel" }, h("label", { htmlFor: "af" }, t.albumAdd), h("p", { className: "muted" }, t.albumHelp), albumBusy ? h("p", { className: "busy", role: "status" }, albumBusy) : h("input", { id: "af", type: "file", accept: "image/*", multiple: true, onchange: (e) => e.target.files.length && addToAlbum([...e.target.files].slice(0, 50)) })),
+    h("section", { className: "panel" }, h("h2", { className: "verdict" }, album ? t.albumCount(album.total) : t.albumLoading), album && !album.total && h("p", {}, t.albumEmpty),
+      [...months].map(([m, ps]) => h("div", {}, h("h3", {}, month(m)), h("div", { className: "wall" }, ps.map(([p, i]) => h("button", { type: "button", "aria-label": `${fmtFull(p.date)} ${p.description ?? ""}`, onclick: () => openPhoto(i) }, h("img", { src: p.thumb, alt: "", loading: "lazy" })))))),
+      album && album.photos.length < album.total && h("button", { className: "btn alt", onclick: (e) => { e.currentTarget.disabled = true; loadAlbum(); } }, t.albumMore))];
+}
+
 /* ---------- face ---------- */
 const PARTS = ["ears", "eyes", "muzzle", "whiskers", "head"], FACE_ICON = "M5 11V4l5 3h4l5-3v7c0 5-3 9-7 9s-7-4-7-9M9 12v1M15 12v1M11 16h2";
 let faceDraft = null; // { id, parts } while the owner is correcting a score
@@ -79,7 +134,7 @@ function weightDue() {
 }
 async function sendPhoto(file, kind) {
   if (!file) return; busy = kind === "bowl" ? t.readingBowl : kind === "face" ? t.readingFace : t.reading; render();
-  try { const r = await api("POST", `photos?date=${logDate}&kind=${kind}&lang=${lang}`, await shrink(file, 1280, 0.82), "image/jpeg"); await load(); toast(r.error ? t.photoFail + err(r.error) : t.photoSaved, 5000); } catch (x) { toast(err(x.message), 6000); }
+  try { const r = await storePhoto(file, kind, logDate); await load(); toast(r.error ? t.photoFail + err(r.error) : t.photoSaved, 5000); } catch (x) { toast(err(x.message), 6000); }
   busy = ""; render();
 }
 /** Browsers record in different formats, so everything becomes 16 kHz mono WAV. */
@@ -168,14 +223,14 @@ const readAgain = (p) => p.error && S.ai && !S.demo && h("button", { type: "butt
 const sep = () => (lang === "zh" ? "，" : ". ");
 function photoRow(p) {
   if (p.kind === "face") return h("div", { className: "photo" + (faceDraft?.id === p.id ? " scoring" : "") }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: t.facePhoto, loading: "lazy" })),
-    h("div", {}, h("b", {}, `${fmtFull(p.date)}${sep()}${t.facePhoto}`), p.error && h("p", { className: "muted" }, err(p.error)), readAgain(p), faceResult(p), !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => api("DELETE", "photos/" + p.id)) }, t.remove)));
+    h("div", {}, h("b", {}, `${fmtFull(p.date)}${sep()}${t.facePhoto}`), p.error && h("p", { className: "muted" }, err(p.error)), readAgain(p), faceResult(p), !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => { album = null; return api("DELETE", "photos/" + p.id); }) }, t.remove)));
   const o = p.observation, c = p.comparison, changed = c?.comparable ? Object.entries(c.signs).filter(([, v]) => v === "now").map(([k]) => t["sign_" + k]) : [];
   const head = !o ? null : p.kind === "bowl" ? (o.food_visible ? t["left_" + o.left] : t.noBowl) : o.cat_visible ? [t["p_" + o.posture], o.image_quality !== "good" && t["q_" + o.image_quality]].filter(Boolean).join(sep()) : t.noCat;
   return h("div", { className: "photo" }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: o?.description || t.photo, loading: "lazy" })),
     h("div", {}, h("b", {}, fmtFull(p.date)), head && h("p", {}, head), o?.description && h("p", { className: "muted" }, o.description),
       p.kind !== "bowl" && o?.cat_visible && h("p", {}, !c ? t.cmpNone : !c.comparable ? t.cmpCant : changed.length ? t.cmpDiff(fmtFull(c.ref_date), changed.join(lang === "zh" ? "、" : ", ")) : t.cmpSame(fmtFull(c.ref_date))),
       changed.length > 0 && h("p", { className: "muted" }, c.evidence), p.error && h("p", { className: "muted" }, err(p.error)), readAgain(p),
-      !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => api("DELETE", "photos/" + p.id)) }, t.remove)));
+      !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => { album = null; return api("DELETE", "photos/" + p.id); }) }, t.remove)));
 }
 function photosView() {
   const cats = S.photos.filter((p) => p.kind === "cat"), hit = S.photo_signs.filter((x) => x.flagged), n = Math.max(0, ...S.photo_signs.map((x) => x.of)), now = cats.find((p) => p.comparison?.comparable), ref = now && cats.find((p) => p.id === now.comparison.ref_id);
@@ -338,7 +393,7 @@ function render() {
   t = T[lang]; document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
   const flip = h("button", { className: "link", lang: lang === "zh" ? "en" : "zh-Hant", onclick: () => { lang = lang === "zh" ? "en" : "zh"; store.set("mg_lang", lang); render(); } }, t.other);
   if (!S) return root.replaceChildren(isApp ? signin(bootError) : h("div", { className: "signin" }, err(bootError)));
-  const tabs = S.demo ? ["trends", "labs", "method"] : ["log", "trends", "labs", "settings"], view = { log: logView, trends: trendsView, labs: labsView, settings: settingsView, method: methodView }[tab]();
+  const tabs = S.demo ? ["trends", "labs", "album", "method"] : ["log", "trends", "labs", "album", "settings"], view = { log: logView, trends: trendsView, labs: labsView, album: albumView, settings: settingsView, method: methodView }[tab]();
   root.replaceChildren(h("div", { className: "wrap" }, h("header", { className: "top" }, h("h1", {}, S.settings.cat_name || "MultiGuard Diary", S.settings.cat_name && h("span", {}, "  MultiGuard Diary")), flip, !S.demo && h("button", { className: "link", onclick: async () => { await api("POST", "logout").catch(() => {}); S = null; bootError = null; render(); } }, t.signout)),
     S.demo && h("p", { className: "banner" }, t.demoNote), h("main", {}, [view].flat(9).filter(Boolean))), h("nav", {}, tabs.map((x) => h("button", { "aria-current": x === tab ? "page" : null, onclick: () => go(x) }, t[x]))));
 }

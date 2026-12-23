@@ -74,15 +74,22 @@ export function faceScore(raw: unknown): FaceScore | null {
   return { parts, sum, max, high: sum / max > 0.39 };
 }
 /**
- * Should a person look? General AI models, Gemini included, score this scale too low (Sci Rep 2025), so we ask
- * from 0.3, one point early, or when the score is 0.2 above this cat's own usual. `earlier`: past AI scores.
+ * What to tell the owner. The model scores and the owner may correct it. General AI models, Gemini included, score
+ * this scale too low (Sci Rep 2025), so its scores get an early "watch" level: from 0.3, or 0.2 above this cat's own usual.
  */
-export function faceAsk(now: FaceScore, earlier: FaceScore[]) {
+export type FaceLevel = "high" | "watch" | "low";
+export function faceLevel(now: FaceScore, earlier: FaceScore[], corrected = false): FaceLevel {
+  if (now.high) return "high";
+  if (corrected) return "low"; // the owner has looked and decided
   const v = now.sum / now.max, past = earlier.slice(-14).map((f) => f.sum / f.max).sort((a, b) => a - b), usual = past.length >= 5 ? past[past.length >> 1] : null;
-  return v >= 0.3 - 1e-9 || (usual !== null && v - usual >= 0.2 - 1e-9);
+  return v >= 0.3 - 1e-9 || (usual !== null && v - usual >= 0.2 - 1e-9) ? "watch" : "low";
 }
-/** Adds `ask` to face photos. Expects newest first, as the page lists them. */
-export function markFaces<P extends { kind: string; observation: any }>(photos: P[]): (P & { ask: boolean })[] {
+/** Adds the score in use (the owner's if corrected) and its level to face photos. Expects newest first. */
+export function markFaces<P extends { kind: string; observation: any; owner_face: any }>(photos: P[]): (P & { face: FaceScore | null; level: FaceLevel | null })[] {
   const past: FaceScore[] = [];
-  return [...photos].reverse().map((p) => { const f: FaceScore | null = p.kind === "face" ? p.observation?.face ?? null : null, ask = f ? faceAsk(f, past) : false; if (f) past.push(f); return { ...p, ask }; }).reverse();
+  return [...photos].reverse().map((p) => {
+    const face: FaceScore | null = p.kind === "face" ? p.owner_face ?? p.observation?.face ?? null : null, level = face && faceLevel(face, past, Boolean(p.owner_face));
+    if (face) past.push(face);
+    return { ...p, face, level };
+  }).reverse();
 }

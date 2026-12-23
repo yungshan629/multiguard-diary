@@ -278,7 +278,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     case "POST photos": return Response.json(b ? await rereadPhoto(env, b, url.searchParams.get("lang") ?? "zh") : await addPhoto(req, env, url));
     // The recording is read once and never stored; the owner checks the text before saving it.
     case "POST voice": { const audio = await upload(req, 5, "audio"); return Response.json(b === "vet" ? await hearVet(env, audio) : await hearNote(env, audio)); }
-    case "PUT photos": { // the owner's own scores for a face photo
+    case "PUT photos": { // the owner's correction of a face score
       const face = faceScore((await json()).parts);
       if (!face) throw new HttpError(400, "bad_face");
       const done = await env.DB.prepare("UPDATE photos SET owner_face = ? WHERE id = ? AND kind = 'face'").bind(JSON.stringify(face), b ?? "").run();

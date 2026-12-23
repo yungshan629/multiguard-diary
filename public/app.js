@@ -40,30 +40,31 @@ async function shrink(file, max, q) {
 
 /* ---------- face ---------- */
 const PARTS = ["ears", "eyes", "muzzle", "whiskers", "head"], FACE_ICON = "M5 11V4l5 3h4l5-3v7c0 5-3 9-7 9s-7-4-7-9M9 12v1M15 12v1M11 16h2";
-let faceDraft = null; // { id, parts } while the owner is scoring a photo
-const inTen = (f) => `${f.sum}/${f.max}`;
-/** The owner scores without seeing the model's numbers, so the two stay independent. */
+let faceDraft = null; // { id, parts } while the owner is correcting a score
+const inTen = (f) => `${f.sum}/${f.max}`, keepPlace = () => { const y = scrollY; render(); scrollTo(0, y); };
+/** Starts from the model's answers, so a correction is usually one tap. */
 function faceForm(p) {
   if (faceDraft?.id !== p.id) return null;
   const n = PARTS.filter((k) => faceDraft.parts[k] !== undefined).length, seen = PARTS.filter((k) => faceDraft.parts[k] != null).length;
   return h("form", { className: "faceform", onsubmit: act(async (b) => { b.textContent = t.saving; await api("PUT", "photos/" + p.id, { parts: faceDraft.parts }); faceDraft = null; }) }, h("p", { className: "muted" }, t.faceHow, " ", h("a", { href: "https://www.felinegrimacescale.com", target: "_blank", rel: "noopener" }, t.faceManual)),
-    PARTS.map((k) => h("div", {}, h("p", { className: "lab" }, t["fp_" + k]), h("div", { className: "pick" }, [0, 1, 2, null].map((v) => h("button", { type: "button", "aria-pressed": String(faceDraft.parts[k] === v), onclick: () => { faceDraft.parts[k] = v; const y = scrollY; render(); scrollTo(0, y); } }, v === null ? t.fp_hidden : t[`fp_${k}_${v}`]))))),
-    n === 5 && seen < 3 && h("p", { className: "muted" }, t.faceFew), h("div", { className: "actions" }, h("button", { className: "btn", disabled: n < 5 || seen < 3 }, t.faceSave), h("button", { type: "button", className: "link", onclick: () => { faceDraft = null; render(); } }, t.cancel)));
+    PARTS.map((k) => h("div", {}, h("p", { className: "lab" }, t["fp_" + k]), h("div", { className: "pick" }, [0, 1, 2, null].map((v) => h("button", { type: "button", "aria-pressed": String(faceDraft.parts[k] === v), onclick: () => { faceDraft.parts[k] = v; keepPlace(); } }, v === null ? t.fp_hidden : t[`fp_${k}_${v}`]))))),
+    n === 5 && seen < 3 && h("p", { className: "muted" }, t.faceFew), h("div", { className: "actions" }, h("button", { className: "btn", disabled: n < 5 || seen < 3 }, t.faceSave), h("button", { type: "button", className: "link", onclick: () => { faceDraft = null; keepPlace(); } }, t.cancel)));
 }
 function faceResult(p) {
-  const o = p.observation, ai = o?.face, mine = p.owner_face, begin = () => { faceDraft = { id: p.id, parts: {} }; const y = scrollY; render(); scrollTo(0, y); };
-  const why = !o || ai ? null : !o.face_visible ? t.faceTurn : ["sleeping", "grooming", "eating", "vocalising"].includes(o.doing) ? t["face_" + o.doing] : t.faceUnclear;
-  return [mine ? h("div", { className: "state " + (mine.high ? "trend_down" : "") }, h("b", { "aria-hidden": "true" }, mine.high ? "!" : "✓"), h("span", {}, mine.high ? t.faceHigh(inTen(mine)) : t.faceLow(inTen(mine)))) : p.ask ? h("div", { className: "state soft_check" }, h("b", { "aria-hidden": "true" }, "?"), h("span", {}, t.faceAsk)) : h("p", {}, why ?? (ai ? t.faceQuiet : t.faceNoAi)),
-    mine && ai && h("p", { className: "muted" }, t.faceBoth(inTen(ai)), o.description && " " + o.description), !S.demo && faceDraft?.id !== p.id && (!why || mine) && h("button", { type: "button", className: p.ask && !mine ? "btn" : "link", onclick: begin }, mine ? t.faceAgain : t.faceScoreIt), faceForm(p)];
+  const o = p.observation, f = p.face, why = !o || f ? null : !o.face_visible ? t.faceTurn : ["sleeping", "grooming", "eating", "vocalising"].includes(o.doing) ? t["face_" + o.doing] : t.faceUnclear;
+  const [cls, mark] = { high: ["trend_down", "!"], watch: ["soft_check", "?"], low: ["", "✓"] }[p.level] ?? [];
+  return [f ? h("div", { className: "state " + cls }, h("b", { "aria-hidden": "true" }, mark), h("span", {}, t["faceLevel_" + p.level](inTen(f)))) : h("p", {}, why ?? t.faceNoAi),
+    p.owner_face ? h("p", { className: "muted" }, o?.face ? t.faceWas(inTen(o.face)) : t.faceMine) : f && o?.description && h("p", { className: "muted" }, o.description),
+    !S.demo && faceDraft?.id !== p.id && !why && h("button", { type: "button", className: "link", onclick: () => { faceDraft = { id: p.id, parts: { ...(f?.parts ?? {}) } }; keepPlace(); } }, f ? t.faceFix : t.faceScoreIt), faceForm(p)];
 }
 function faceView() {
-  const all = S.photos.filter((p) => p.kind === "face"), ai = all.filter((p) => p.observation?.face && p.date > cut()).reverse(), both = all.filter((p) => p.owner_face && p.observation?.face), last = all.find((p) => p.owner_face || p.observation?.face), v = (f) => (f.sum / f.max) * 10;
-  // One photo a day is plenty for the chart; the last of a day wins.
-  const pts = [...new Map(ai.map((p) => [p.date, p])).values()].map((p) => ({ d: p.date, v: v(p.observation.face), out: !!p.owner_face?.high, tip: [fmtFull(p.date), t.faceAi + inTen(p.observation.face), p.owner_face && t.faceYou + inTen(p.owner_face)].filter(Boolean).join("\n") }));
-  const diff = both.length >= 5 ? both.reduce((a, p) => a + v(p.observation.face) - v(p.owner_face), 0) / both.length : null;
+  const all = S.photos.filter((p) => p.kind === "face"), last = all.find((p) => p.face), v = (f) => (f.sum / f.max) * 10, read = all.filter((p) => p.observation?.face), fixed = read.filter((p) => p.owner_face);
+  // One point a day: the highest score, so a sore moment is not hidden by a later calm one.
+  const day = new Map(); for (const p of all.filter((q) => q.face && q.date > cut()).reverse()) if (!day.has(p.date) || v(p.face) > v(day.get(p.date).face)) day.set(p.date, p);
+  const pts = [...day.values()].map((p) => ({ d: p.date, v: v(p.face), out: p.level === "high", tip: `${fmtFull(p.date)}\n${inTen(p.face)}${p.owner_face ? `\n${t.faceMine}` : ""}` }));
   return h("section", { className: "panel" }, h("h2", { className: "verdict" }, t.faceTitle), last ? photoRow(last) : h("p", {}, t.faceNone),
     pts.length > 1 && h("div", {}, plot({ pts, zero: true, threshold: 4, dots: true, H: 150, fmtDate, label: t.faceTitle }), legend(key("l1", t.faceLine), key("thr", t.faceCut))),
-    diff !== null && h("p", { className: "muted" }, t.faceDiff(both.length, Math.abs(diff).toFixed(1), diff < 0)), h("p", { className: "muted" }, t.faceLimit), all.some((p) => p !== last) && h("details", {}, h("summary", {}, t.facePhotos), all.filter((p) => p !== last).slice(0, 14).map(photoRow)));
+    fixed.length > 0 && h("p", { className: "muted" }, t.faceFixed(fixed.length, read.length)), h("p", { className: "muted" }, t.faceLimit), all.some((p) => p !== last) && h("details", {}, h("summary", {}, t.facePhotos), all.filter((p) => p !== last).slice(0, 14).map(photoRow)));
 }
 
 /* ---------- today ---------- */
@@ -190,7 +191,7 @@ function vetText() {
   if (S.analysis.weight.status === "trend_down") out.push(`Weight has been drifting down since about ${D(S.analysis.weight.onset_date)}.`);
   for (const m of ["appetite", "activity"]) { const r = S.logs.filter((l) => l[m] != null && l.date > since); if (r.length) out.push(`${m === "appetite" ? "\n" : ""}${E["m_" + m]}, last 30 days: less than usual on ${r.filter((l) => l[m] <= 1).length} of ${r.length} recorded days${m === "appetite" ? `, almost nothing on ${r.filter((l) => l[m] === 0).length}` : ""}.`); }
   const signs = S.photo_signs.filter((x) => x.flagged); if (signs.length) out.push(`\nPhotos (AI comparison with an earlier photo, not validated): ${signs.map((x) => `${E["sign_" + x.sign].toLowerCase()} in ${x.hits} of ${x.of}`).join("; ")}.`);
-  const faces = S.photos.filter((p) => p.owner_face && p.date > since); if (faces.length) out.push(`\nFace, scored by me with the Feline Grimace Scale (above 0.39 suggests pain), last 30 days:`, ...faces.slice(0, 10).map((p) => `- ${D(p.date)}: ${inTen(p.owner_face)} (${(p.owner_face.sum / p.owner_face.max).toFixed(2)})`));
+  const faces = S.photos.filter((p) => p.face && p.date > since), sore = faces.filter((p) => p.level !== "low"); if (faces.length) out.push(`\nFace photos, last 30 days (Feline Grimace Scale, scored by AI and not validated; above 0.39 suggests acute pain): ${sore.length} of ${faces.length} raised.`, ...sore.slice(0, 10).map((p) => `- ${D(p.date)}: ${inTen(p.face)} (${(p.face.sum / p.face.max).toFixed(2)})${p.owner_face ? ", corrected by me" : ""}`));
   const ev = S.logs.filter((l) => l.date > since && (l.note || l.tags.length)).slice(-10); if (ev.length) out.push("\nOwner's notes, last 30 days:", ...ev.map((l) => `- ${D(l.date)}: ${[l.note, l.tags.map((x) => E["t_" + x].toLowerCase()).join(", ")].filter(Boolean).join(" / ")}`));
   const r = S.reports.filter((x) => x.status === "confirmed")[0], day = r ? S.reports.filter((x) => x.status === "confirmed" && x.report_date === r.report_date) : []; if (r) out.push(`\nLatest blood test: ${D(r.report_date)}${r.clinic ? ", " + r.clinic : ""}`, ...day.flatMap((x) => x.results).map((x) => `- ${x.name}: ${x.qualifier}${x.value} ${x.unit}${x.ref_low != null || x.ref_high != null ? ` (ref ${x.ref_low ?? ""}-${x.ref_high ?? ""})` : ""}${oor(x) ? " outside range" : ""}`));
   const c = labNotes(), v = c?.vet;

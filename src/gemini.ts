@@ -194,7 +194,7 @@ const FACE_SCHEMA = {
     description: { type: "string", description: "At most 40 words: what you see for each part scored 1 or 2. No diagnosis." },
   },
 };
-/** A first look only. A usable score needs an awake, undisturbed cat facing the camera; anything else is turned away. */
+/** A usable score needs an awake, undisturbed cat facing the camera; anything else is turned away. */
 export async function readFace(env: Env, file: Media, lang: string) {
   const o = await generate(env, `Score this cat's face with the Feline Grimace Scale. Judge each part separately, from what is visible. Use 1 when a change is present but mild or you are unsure, and cannot_see when the part is hidden. Raters like you tend to score too low, so do not round down. Write the description in ${language(lang)}. ${DATA_ONLY}`, FACE_SCHEMA, [file]);
   const quality = pick(o.image_quality, QUALITY, "blurred"), doing = pick(o.doing, DOING, "unclear");

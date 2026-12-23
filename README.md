@@ -1,34 +1,36 @@
 # MultiGuard Diary
 
-A daily diary that notices slow change in an elderly cat: weight, energy intake, photos and blood tests.
+A diary that notices slow change in an elderly cat from what an owner will really record: a photo, a spoken note, two taps, and a weight once a week.
 Runs entirely on Cloudflare (Workers, D1, Cron, optionally R2). `/demo` is public and uses invented data; `/app` is private.
 
 **This is not a diagnostic tool and has not been validated on clinical outcomes.**
 
 ## The idea
 
-People who see a cat every day miss gradual decline. So do most trackers: comparing today with the last 14 days means the reference sinks along with the cat. MultiGuard freezes the usual range from the first 14 readings and accumulates small shortfalls with a one-sided CUSUM.
+People who see a cat every day miss gradual decline. So do trackers that compare with a rolling average, because the average sinks along with the cat. MultiGuard keeps its reference fixed: the first three weights, and the first clear photo from each angle.
+
+An earlier version asked for daily weights and weighed meals. It was dropped after its first user pointed out that nobody does that, and that food put down is not food eaten. The detector was redesigned for sparse data instead.
 
 ![Detection rate by rate of weight loss](public/detection.png)
 
-Simulated 4.4 kg cat, daily noise SD 0.05 kg, day-to-day correlation 0.3, 8,000 runs. Every rule is tuned to the same 10% false-alarm rate per 90 days:
+Simulated 4.4 kg cat weighed once a week for 6 months, 0.05 kg reading noise, 20,000 runs. Both rules tuned to the same 10% false-alarm rate:
 
-| Loss per week | Rolling 14-day | Rolling 30-day | Fixed + CUSUM |
-|---|---|---|---|
-| 0.25% | 22% | 39% | 100% |
-| 0.5% | 39% | 77% | 100% |
-| 1% | 78% | 99% | 100% |
+| Loss per week | Rolling average | Fixed baseline + CUSUM |
+|---|---|---|
+| 0.25% | 31% noticed | 100% |
+| 0.5% | 72% | 100% |
+| 0.75% | 98% | 100% |
 
-The app uses a threshold of 12. In the same simulation that gives a 15% false-alarm rate per 90 days and a median delay of 24 days at 0.5% per week. False alarms depend heavily on noise: with a day-to-day correlation of 0.6 the rate is 37%. Real readings from one cat are needed to know which case applies.
+The app uses a more sensitive threshold. It notices a 0.5% weekly loss after a median of 6 weeks (8 when weighed fortnightly), with a false alarm in 22% of 6-month periods. "Ate less than usual" is tracked with a Bernoulli CUSUM that ignores days without a record: if a cat starts eating less on 70% of days, the median delay is 9 days; false alarms occur in 17% of 90-day periods.
 
 ## Design decisions
 
-- **Statistics decide, the model transcribes.** Gemini reads lab reports and describes photos against a JSON schema. It never judges health, and photo descriptions do not feed the detector.
-- **A person confirms every lab value.** Results stay in draft until checked. Unknown units, probable decimal slips and high/low flags that contradict the printed range are marked for review. The model's original reading is kept, so its error rate can be measured later.
-- **Units are normalised.** Reports in mg/dL and in SI units become comparable, and each report keeps its own printed reference range.
-- **Intake is tracked in kcal, not grams.** Swapping dry food for wet triples the grams without changing intake. Calorie values are frozen on the day they are logged.
-- **Explaining a change does not delete it.** Tags such as "cold day" are shown on the chart but do not remove the reading, otherwise a run of plausible excuses would hide a real decline.
-- **Missing is not zero.** A blank intake is skipped; an explicit 0 counts.
+- **Photos are compared blind.** The model sees the reference and the new photo in random order and is not told which is newer, so it cannot lean towards "got worse". It may answer "cannot tell". A sign is reported only when it shows in 3 of the last 5 comparable photos, with both pictures side by side.
+- **Voice fills the form; a person saves it.** Speech becomes a transcript and suggested answers. Nothing is stored until the owner confirms, and the recording is never kept.
+- **No calories.** Estimating them from a photo is unreliable, and weight already shows the outcome. Bowl photos are used only to judge how much was left.
+- **A person confirms every lab value.** Unknown units, probable decimal slips and high/low flags that contradict the printed range are marked for review. mg/dL and SI reports become comparable.
+- **Missing is not normal.** Days without a record are skipped, never counted as fine.
+- **"Than usual" can drift.** Owners get used to a new normal, which is why weight and photos use a fixed reference and are shown separately.
 
 ## Layout
 
@@ -64,7 +66,7 @@ To run locally, copy `.dev.vars.example` to `.dev.vars`, fill it in, then `npm r
 ## Test
 
 ```sh
-npm test && npm run typecheck    # detector parity, unit conversion, missing data
+npm test && npm run typecheck    # detector parity, photo rule, unit conversion, missing data
 python test/e2e.py               # whole app in the Workers runtime, with Gemini stubbed
 ```
 
@@ -76,4 +78,5 @@ Workers → Lambda with API Gateway; static assets → S3 with CloudFront; D1 �
 
 - One cat, one owner, one passcode.
 - Detector results come from simulation, not real outcomes.
-- The reading accuracy of the vision model on real reports has not been measured yet.
+- The error rate of the photo comparison is unknown. The next step is to run it on pairs of photos from the same week, where every reported change is a false one.
+- The reading accuracy on real lab reports has not been measured yet.

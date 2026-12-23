@@ -1,371 +1,165 @@
 {
- "rho=0.0": {
-  "Rolling 14-day baseline": {
-   "false_alarm_90d_as_designed": 0.299,
-   "matched_threshold": 1.27,
-   "matched": {
-    "0.0025": {
-     "detected_90d": 0.239,
-     "median_days": null
-    },
-    "0.005": {
-     "detected_90d": 0.482,
-     "median_days": null
-    },
-    "0.01": {
-     "detected_90d": 0.891,
-     "median_days": 33.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 13.0
-    }
+ "pet": {
+  "false_alarm_26w_in_app": 0.216,
+  "false_alarm_26w_in_app_fortnightly": 0.144,
+  "0.0025": {
+   "Rolling average": {
+    "noticed": 0.31,
+    "median_weeks": null
    },
-   "as_designed": {
-    "0.0025": {
-     "detected_90d": 0.568,
-     "median_days": 76.0
-    },
-    "0.005": {
-     "detected_90d": 0.83,
-     "median_days": 39.0
-    },
-    "0.01": {
-     "detected_90d": 0.993,
-     "median_days": 18.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 10.0
-    }
+   "Fixed baseline + CUSUM": {
+    "noticed": 1.0,
+    "median_weeks": 12.0
+   },
+   "in_app": {
+    "noticed": 1.0,
+    "median_weeks": 8.0
+   },
+   "in_app_fortnightly": {
+    "noticed": 1.0,
+    "median_weeks": 12.0
    }
   },
-  "Rolling 30-day baseline": {
-   "false_alarm_90d_as_designed": 0.287,
-   "matched_threshold": 1.26,
-   "matched": {
-    "0.0025": {
-     "detected_90d": 0.466,
-     "median_days": null
-    },
-    "0.005": {
-     "detected_90d": 0.886,
-     "median_days": 39.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 18.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 10.0
-    }
+  "0.005": {
+   "Rolling average": {
+    "noticed": 0.715,
+    "median_weeks": 16.0
    },
-   "as_designed": {
-    "0.0025": {
-     "detected_90d": 0.813,
-     "median_days": 45.0
-    },
-    "0.005": {
-     "detected_90d": 0.994,
-     "median_days": 24.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 14.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 9.0
-    }
+   "Fixed baseline + CUSUM": {
+    "noticed": 1.0,
+    "median_weeks": 8.0
+   },
+   "in_app": {
+    "noticed": 1.0,
+    "median_weeks": 6.0
+   },
+   "in_app_fortnightly": {
+    "noticed": 1.0,
+    "median_weeks": 8.0
    }
   },
-  "Fixed baseline + CUSUM": {
-   "false_alarm_90d_as_designed": 0.051,
-   "matched_threshold": 8.5,
-   "matched": {
-    "0.0025": {
-     "detected_90d": 1.0,
-     "median_days": 35.0
-    },
-    "0.005": {
-     "detected_90d": 1.0,
-     "median_days": 22.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 14.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 10.0
-    }
+  "0.0075": {
+   "Rolling average": {
+    "noticed": 0.975,
+    "median_weeks": 7.0
    },
-   "as_designed": {
-    "0.0025": {
-     "detected_90d": 1.0,
-     "median_days": 40.0
-    },
-    "0.005": {
-     "detected_90d": 1.0,
-     "median_days": 26.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 17.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 11.0
-    }
+   "Fixed baseline + CUSUM": {
+    "noticed": 1.0,
+    "median_weeks": 7.0
+   },
+   "in_app": {
+    "noticed": 1.0,
+    "median_weeks": 5.0
+   },
+   "in_app_fortnightly": {
+    "noticed": 1.0,
+    "median_weeks": 6.0
    }
   },
-  "_level1_question_rate_per_day_one_metric": 0.08
+  "0.01": {
+   "Rolling average": {
+    "noticed": 1.0,
+    "median_weeks": 5.0
+   },
+   "Fixed baseline + CUSUM": {
+    "noticed": 1.0,
+    "median_weeks": 6.0
+   },
+   "in_app": {
+    "noticed": 1.0,
+    "median_weeks": 4.0
+   },
+   "in_app_fortnightly": {
+    "noticed": 1.0,
+    "median_weeks": 6.0
+   }
+  }
  },
- "rho=0.3": {
-  "Rolling 14-day baseline": {
-   "false_alarm_90d_as_designed": 0.668,
-   "matched_threshold": 1.61,
-   "matched": {
-    "0.0025": {
-     "detected_90d": 0.216,
-     "median_days": null
-    },
-    "0.005": {
-     "detected_90d": 0.391,
-     "median_days": null
-    },
-    "0.01": {
-     "detected_90d": 0.781,
-     "median_days": 45.0
-    },
-    "0.02": {
-     "detected_90d": 0.996,
-     "median_days": 17.0
-    }
+ "held": {
+  "false_alarm_26w_in_app": 0.218,
+  "false_alarm_26w_in_app_fortnightly": 0.146,
+  "0.0025": {
+   "Rolling average": {
+    "noticed": 0.179,
+    "median_weeks": null
    },
-   "as_designed": {
-    "0.0025": {
-     "detected_90d": 0.878,
-     "median_days": 33.0
-    },
-    "0.005": {
-     "detected_90d": 0.978,
-     "median_days": 22.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 13.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 8.0
-    }
+   "Fixed baseline + CUSUM": {
+    "noticed": 0.948,
+    "median_weeks": 17.0
+   },
+   "in_app": {
+    "noticed": 0.991,
+    "median_weeks": 13.0
+   },
+   "in_app_fortnightly": {
+    "noticed": 0.951,
+    "median_weeks": 16.0
    }
   },
-  "Rolling 30-day baseline": {
-   "false_alarm_90d_as_designed": 0.651,
-   "matched_threshold": 1.61,
-   "matched": {
-    "0.0025": {
-     "detected_90d": 0.393,
-     "median_days": null
-    },
-    "0.005": {
-     "detected_90d": 0.767,
-     "median_days": 50.0
-    },
-    "0.01": {
-     "detected_90d": 0.992,
-     "median_days": 22.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 11.0
-    }
+  "0.005": {
+   "Rolling average": {
+    "noticed": 0.315,
+    "median_weeks": null
    },
-   "as_designed": {
-    "0.0025": {
-     "detected_90d": 0.971,
-     "median_days": 27.5
-    },
-    "0.005": {
-     "detected_90d": 1.0,
-     "median_days": 18.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 12.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 8.0
-    }
+   "Fixed baseline + CUSUM": {
+    "noticed": 1.0,
+    "median_weeks": 12.0
+   },
+   "in_app": {
+    "noticed": 1.0,
+    "median_weeks": 8.0
+   },
+   "in_app_fortnightly": {
+    "noticed": 1.0,
+    "median_weeks": 12.0
    }
   },
-  "Fixed baseline + CUSUM": {
-   "false_alarm_90d_as_designed": 0.153,
-   "matched_threshold": 16.28,
-   "matched": {
-    "0.0025": {
-     "detected_90d": 0.999,
-     "median_days": 43.0
-    },
-    "0.005": {
-     "detected_90d": 1.0,
-     "median_days": 28.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 19.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 13.0
-    }
+  "0.0075": {
+   "Rolling average": {
+    "noticed": 0.506,
+    "median_weeks": 26.0
    },
-   "as_designed": {
-    "0.0025": {
-     "detected_90d": 1.0,
-     "median_days": 38.0
-    },
-    "0.005": {
-     "detected_90d": 1.0,
-     "median_days": 24.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 16.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 11.0
-    }
+   "Fixed baseline + CUSUM": {
+    "noticed": 1.0,
+    "median_weeks": 9.0
+   },
+   "in_app": {
+    "noticed": 1.0,
+    "median_weeks": 7.0
+   },
+   "in_app_fortnightly": {
+    "noticed": 1.0,
+    "median_weeks": 10.0
    }
   },
-  "_level1_question_rate_per_day_one_metric": 0.084
+  "0.01": {
+   "Rolling average": {
+    "noticed": 0.712,
+    "median_weeks": 16.0
+   },
+   "Fixed baseline + CUSUM": {
+    "noticed": 1.0,
+    "median_weeks": 8.0
+   },
+   "in_app": {
+    "noticed": 1.0,
+    "median_weeks": 6.0
+   },
+   "in_app_fortnightly": {
+    "noticed": 1.0,
+    "median_weeks": 8.0
+   }
+  }
  },
- "rho=0.6": {
-  "Rolling 14-day baseline": {
-   "false_alarm_90d_as_designed": 0.926,
-   "matched_threshold": 1.97,
-   "matched": {
-    "0.0025": {
-     "detected_90d": 0.186,
-     "median_days": null
-    },
-    "0.005": {
-     "detected_90d": 0.316,
-     "median_days": null
-    },
-    "0.01": {
-     "detected_90d": 0.661,
-     "median_days": 61.0
-    },
-    "0.02": {
-     "detected_90d": 0.967,
-     "median_days": 23.0
-    }
-   },
-   "as_designed": {
-    "0.0025": {
-     "detected_90d": 0.99,
-     "median_days": 18.0
-    },
-    "0.005": {
-     "detected_90d": 1.0,
-     "median_days": 15.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 10.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 7.0
-    }
-   }
+ "taps": {
+  "false_alarm_90d": 0.174,
+  "less_on_45pct_30d": {
+   "noticed": 0.82,
+   "median_days": 17.0
   },
-  "Rolling 30-day baseline": {
-   "false_alarm_90d_as_designed": 0.918,
-   "matched_threshold": 2.04,
-   "matched": {
-    "0.0025": {
-     "detected_90d": 0.312,
-     "median_days": null
-    },
-    "0.005": {
-     "detected_90d": 0.598,
-     "median_days": 72.0
-    },
-    "0.01": {
-     "detected_90d": 0.912,
-     "median_days": 32.0
-    },
-    "0.02": {
-     "detected_90d": 0.981,
-     "median_days": 14.0
-    }
-   },
-   "as_designed": {
-    "0.0025": {
-     "detected_90d": 0.999,
-     "median_days": 20.0
-    },
-    "0.005": {
-     "detected_90d": 1.0,
-     "median_days": 15.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 11.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 7.0
-    }
-   }
-  },
-  "Fixed baseline + CUSUM": {
-   "false_alarm_90d_as_designed": 0.369,
-   "matched_threshold": 38.72,
-   "matched": {
-    "0.0025": {
-     "detected_90d": 0.944,
-     "median_days": 59.0
-    },
-    "0.005": {
-     "detected_90d": 1.0,
-     "median_days": 39.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 27.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 19.0
-    }
-   },
-   "as_designed": {
-    "0.0025": {
-     "detected_90d": 0.997,
-     "median_days": 33.0
-    },
-    "0.005": {
-     "detected_90d": 1.0,
-     "median_days": 22.0
-    },
-    "0.01": {
-     "detected_90d": 1.0,
-     "median_days": 15.0
-    },
-    "0.02": {
-     "detected_90d": 1.0,
-     "median_days": 10.0
-    }
-   }
-  },
-  "_level1_question_rate_per_day_one_metric": 0.089
+  "less_on_70pct_30d": {
+   "noticed": 0.997,
+   "median_days": 9.0
+  }
  }
 }

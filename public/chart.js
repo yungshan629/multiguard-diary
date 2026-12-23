@@ -54,3 +54,20 @@ export function plot({ pts, area = [], areaClass = "band", lineArea = false, rol
   let w = 0; new ResizeObserver(() => { if (fig.clientWidth && fig.clientWidth !== w) { w = fig.clientWidth; draw(); } }).observe(fig);
   return fig;
 }
+
+/** Ordered answers by day: one mark per recorded day, higher row = more. Gaps stay empty. */
+export function strip({ days, rows, items, fmtDate, label }) {
+  const fig = document.createElement("figure"), tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true;
+  const draw = () => {
+    const W = Math.max(240, Math.round(fig.clientWidth || 340)), L = 76, R = 8, RH = 20, B = 22, H = rows.length * RH + B, step = (W - L - R) / days.length, w = Math.max(2, Math.min(14, step - 1.5));
+    const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label }), y = (v) => (rows.length - 1 - v) * RH;
+    rows.forEach((r, v) => svg.append(s("text", { x: L - 8, y: y(v) + 14, "text-anchor": "end" }, r), s("line", { class: "grid", x1: L, x2: W - R, y1: y(v) + RH, y2: y(v) + RH })));
+    for (const it of items) { const i = days.indexOf(it.d); if (i < 0) continue; svg.append(s("rect", { class: it.v <= 1 ? "less" : "usual", x: L + i * step + (step - w) / 2, y: y(it.v) + 3, width: w, height: RH - 6, rx: 2 })); }
+    for (const [i, a] of [[0, "start"], [days.length - 1, "end"]]) svg.append(s("text", { x: a === "start" ? L : W - R, y: H - 5, "text-anchor": a }, fmtDate(days[i])));
+    const show = (e) => { const b = svg.getBoundingClientRect(), i = Math.floor((((e.clientX - b.left) / b.width) * W - L) / step), it = items.find((q) => q.d === days[i]); tip.hidden = !it; if (!it) return; tip.textContent = it.tip; const x = ((L + (i + 0.5) * step) / W) * b.width, half = tip.offsetWidth / 2; tip.style.left = Math.max(half, Math.min(b.width - half, x)) + "px"; tip.style.top = "-4px"; };
+    svg.addEventListener("pointermove", show); svg.addEventListener("pointerdown", show); svg.addEventListener("pointerleave", () => (tip.hidden = true));
+    fig.replaceChildren(svg, tip);
+  };
+  let w = 0; new ResizeObserver(() => { if (fig.clientWidth && fig.clientWidth !== w) { w = fig.clientWidth; draw(); } }).observe(fig);
+  return fig;
+}

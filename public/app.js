@@ -1,9 +1,9 @@
 import T from "./i18n.js";
-import { plot, s } from "./chart.js";
+import { plot, s, strip } from "./chart.js";
 
 const isApp = location.pathname.startsWith("/app"), root = document.getElementById("root");
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
-let lang = store.get("mg_lang") ?? (isApp ? "zh" : "en"), t = T[lang], S = null, tab = isApp ? "log" : "trends", range = 90, showRolling = !isApp, logDate = null, reviewing = null;
+let lang = store.get("mg_lang") ?? (isApp ? "zh" : "en"), t = T[lang], S = null, tab = isApp ? "log" : "trends", range = isApp ? 90 : 0, showRolling = !isApp, logDate = null, reviewing = null, draft = null, busy = "", rec = null;
 
 const h = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -25,7 +25,7 @@ const load = async () => { S = await api("GET", isApp ? "state" : "demo"); logDa
 /** Runs an action from a button: blocks double taps, reports failure, refreshes. */
 const act = (fn, done = t.saved) => async (e) => {
   e.preventDefault(); const b = e.submitter ?? e.currentTarget; b.disabled = true;
-  try { const m = await fn(b); await load(); render(); toast(m ?? done); } catch (x) { toast(err(x.message), 6000); b.disabled = false; }
+  try { const m = await fn(b); await load(); render(); toast(typeof m === "string" ? m : done); } catch (x) { toast(err(x.message), 6000); b.disabled = false; }
 };
 const twice = (fn) => { let armed = false; const go = act(fn); return (e) => { if (armed) return go(e); armed = true; e.currentTarget.textContent = t.removeAsk; const b = e.currentTarget; setTimeout(() => { if (b.isConnected) { armed = false; b.textContent = t.remove; } }, 4000); }; };
 
@@ -37,79 +37,132 @@ async function shrink(file, max, q) {
 }
 
 /* ---------- today ---------- */
-function logView() {
-  const L = S.logs.find((l) => l.date === logDate) ?? { weight_kg: null, meals: [], note: "", tags: [] }, tags = new Set(L.tags);
-  const foods = S.foods.filter((f) => f.active || L.meals.some((m) => m.food_id === f.id)), inputs = new Map(), sum = h("p", { className: "muted" });
-  const old = (id) => L.meals.find((m) => m.food_id === id);
-  const total = () => { let k = 0, any = false, unknown = false; for (const [f, i] of inputs) if (i.value !== "") { any = true; const c = old(f.id)?.kcal100 ?? f.kcal100; if (c == null && +i.value > 0) unknown = true; else k += (+i.value * (c ?? 0)) / 100; } sum.textContent = unknown ? t.kcalUnknown : any ? t.kcalNow(Math.round(k)) : ""; };
-  const weight = h("input", { id: "w", type: "number", inputMode: "decimal", step: "0.01", min: "0.3", max: "20", value: L.weight_kg ?? "" }), note = h("textarea", { id: "n", maxLength: 1000, placeholder: t.noteHint, value: L.note }), photo = h("input", { id: "p", type: "file", accept: "image/*" });
-  const form = h("form", { className: "panel", onsubmit: act(async (b) => {
-    b.textContent = t.saving;
-    await api("PUT", "logs/" + logDate, { weight_kg: weight.value, note: note.value, tags: [...tags], meals: [...inputs].filter(([, i]) => i.value !== "").map(([f, i]) => ({ food_id: f.id, g: +i.value })) });
-    if (photo.files[0]) { b.textContent = t.reading; const r = await api("POST", `photos?date=${logDate}&lang=${lang}`, await shrink(photo.files[0], 1280, 0.82), "image/jpeg"); if (r.error) return t.photoFail + err(r.error); }
-  }) },
-    h("div", { className: "row" },
-      h("div", {}, h("label", { htmlFor: "d" }, t.date), h("input", { id: "d", type: "date", value: logDate, max: S.today, required: true, onchange: (e) => { if (e.target.value) { logDate = e.target.value; render(); } } })),
-      h("div", {}, h("label", { htmlFor: "w" }, t.weight), h("div", { className: "unit" }, weight, h("span", {}, "kg")))),
-    h("div", {}, h("h3", {}, t.food), foods.length ? [h("p", { className: "muted" }, t.foodHelp), foods.map((f) => { const i = h("input", { id: "f" + f.id, type: "number", inputMode: "decimal", min: "0", max: "1000", step: "any", value: old(f.id)?.g ?? "", oninput: total }); inputs.set(f, i); return h("div", { className: "food" }, h("label", { htmlFor: "f" + f.id }, f.name), h("div", { className: "unit" }, i, h("span", {}, "g"))); }), sum]
-      : [h("p", { className: "muted" }, t.noFoods), h("button", { type: "button", className: "btn alt", onclick: () => go("settings") }, t.addFoods)]),
-    h("div", {}, h("label", { htmlFor: "n" }, t.note), note),
-    h("div", {}, h("p", { className: "lab" }, t.happened), h("div", { className: "chips" }, ["cold", "food_change", "vet", "medication", "visitor", "away"].map((k) => h("button", { type: "button", "aria-pressed": String(tags.has(k)), onclick: (e) => { tags.has(k) ? tags.delete(k) : tags.add(k); e.currentTarget.setAttribute("aria-pressed", String(tags.has(k))); } }, t["t_" + k])))),
-    h("div", {}, h("label", { htmlFor: "p" }, t.photo), photo),
-    h("button", { className: "btn" }, logDate === S.today ? t.save : t.saveDay));
-  total(); return [status("weight"), form];
+const icon = (d) => s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d }));
+const CAM = "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7", MIC = "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 11a7 7 0 0 0 14 0M12 18v3", BOWL = "M3 11h18l-3 8H6zM8 7c0-2 2-1 2-3M13 7c0-2 2-1 2-3", STOP = "M7 7h10v10H7z";
+const joinText = (a, b) => (a && b ? a + (lang === "zh" ? "\n" : "\n") + b : a || b);
+const newDraft = () => { const L = S.logs.find((l) => l.date === logDate); return { date: logDate, appetite: L?.appetite ?? null, activity: L?.activity ?? null, note: L?.note ?? "", tags: new Set(L?.tags ?? []), weight: L?.weight_kg ?? "", heard: false }; };
+/** Three days in a row to set the baseline, then once a week. */
+function weightDue() {
+  const w = S.analysis.weight, last = w.dates.at(-1); if (last === logDate) return null;
+  if (w.n < 3) return t.weighFirst(w.n + 1); const gap = Math.round((Date.parse(logDate) - Date.parse(last)) / 864e5); return gap >= 7 ? t.weighWeekly(gap) : null;
 }
+async function sendPhoto(file, kind) {
+  if (!file) return; busy = kind === "bowl" ? t.readingBowl : t.reading; render();
+  try { const r = await api("POST", `photos?date=${logDate}&kind=${kind}&lang=${lang}`, await shrink(file, 1280, 0.82), "image/jpeg"); await load(); toast(r.error ? t.photoFail + err(r.error) : t.photoSaved, 5000); } catch (x) { toast(err(x.message), 6000); }
+  busy = ""; render();
+}
+/** Browsers record in different formats, so everything becomes 16 kHz mono WAV. */
+async function toWav(blob) {
+  const ctx = new AudioContext(), src = await ctx.decodeAudioData(await blob.arrayBuffer()); ctx.close();
+  const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(src.duration * 16000)), 16000), n = off.createBufferSource(); n.buffer = src; n.connect(off.destination); n.start();
+  const pcm = (await off.startRendering()).getChannelData(0), v = new DataView(new ArrayBuffer(44 + pcm.length * 2)), put = (o, x) => [...x].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  put(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); put(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); put(36, "data"); v.setUint32(40, pcm.length * 2, true);
+  pcm.forEach((x, i) => v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 32767, true)); return new Blob([v.buffer], { type: "audio/wav" });
+}
+async function record() {
+  if (rec) return rec.stop();
+  let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return toast(t.micDenied, 6000); }
+  const parts = [], r = new MediaRecorder(stream), limit = setTimeout(() => r.state === "recording" && r.stop(), 120000); rec = r;
+  r.ondataavailable = (e) => parts.push(e.data);
+  r.onstop = async () => {
+    clearTimeout(limit); stream.getTracks().forEach((x) => x.stop()); rec = null; busy = t.listening; render();
+    try {
+      const v = await api("POST", "voice", await toWav(new Blob(parts, { type: r.mimeType })), "audio/wav");
+      if (!v.transcript) toast(t.heardNothing, 5000);
+      else { draft.note = joinText(draft.note, v.transcript); draft.appetite = v.appetite ?? draft.appetite; draft.activity = v.activity ?? draft.activity; v.tags.forEach((x) => draft.tags.add(x)); draft.heard = true; }
+    } catch (x) { toast(x.message === "bad_file_type" || !x.message ? t.micFail : err(x.message), 6000); }
+    busy = ""; render();
+  };
+  r.start(); render();
+}
+function choice(k, levels, cls) {
+  return h("div", {}, h("p", { className: "lab" }, t["ask_" + k]), h("div", { className: "pick " + cls }, levels.map((v) => h("button", { type: "button", "aria-pressed": String(draft[k] === v), onclick: () => { draft[k] = draft[k] === v ? null : v; render(); } }, t[`${k}_${v}`]))));
+}
+function logView() {
+  if (draft?.date !== logDate) draft = newDraft();
+  const due = weightDue(), today = S.photos.filter((p) => p.date === logDate), bowl = today.find((p) => p.kind === "bowl" && p.observation?.food_visible);
+  const file = (kind, text, d, cls) => h("label", { className: cls }, icon(d), text, h("input", { type: "file", accept: "image/*", disabled: !!busy || !!rec, onchange: (e) => sendPhoto(e.target.files[0], kind) }));
+  const weightBox = h("div", {}, h("label", { htmlFor: "w" }, t.weight), due && h("p", { className: "muted" }, due), h("div", { className: "unit" }, h("input", { id: "w", type: "number", inputMode: "decimal", step: "0.01", min: "0.3", max: "20", value: draft.weight, oninput: (e) => (draft.weight = e.target.value) }), h("span", {}, "kg")));
+  return [
+    h("section", { className: "panel" },
+      h("div", { className: "capture" }, file("cat", t.shootCat, CAM, ""), h("button", { type: "button", className: rec ? "rec" : "", disabled: !!busy, onclick: record }, icon(rec ? STOP : MIC), rec ? t.stopRec : t.startRec), file("bowl", t.shootBowl, BOWL, "quiet")),
+      rec && h("p", { className: "busy", role: "status" }, t.recording), busy && h("p", { className: "busy", role: "status" }, busy), !S.ai && h("p", { className: "muted" }, t.noAiToday),
+      today.map(photoRow)),
+    h("form", { className: "panel", onsubmit: act(async (b) => { b.textContent = t.saving; await api("PUT", "logs/" + logDate, { appetite: draft.appetite, activity: draft.activity, note: draft.note, tags: [...draft.tags], weight_kg: draft.weight }); draft = null; }) },
+      draft.heard && h("div", { className: "state" }, h("span", {}, t.heard)),
+      bowl && h("p", { className: "muted" }, t.bowlSays(t["left_" + bowl.observation.left])),
+      choice("appetite", [0, 1, 2, 3], ""), draft.appetite === 0 && h("div", { className: "state soft_check" }, h("b", { "aria-hidden": "true" }, "!"), h("span", {}, t.notEating)),
+      choice("activity", [0, 1, 2, 3], ""),
+      h("div", {}, h("label", { htmlFor: "n" }, t.note), h("textarea", { id: "n", maxLength: 1000, placeholder: t.noteHint, value: draft.note, oninput: (e) => (draft.note = e.target.value) })),
+      h("div", {}, h("p", { className: "lab" }, t.happened), h("div", { className: "chips" }, TAGS.map((k) => h("button", { type: "button", "aria-pressed": String(draft.tags.has(k)), onclick: (e) => { draft.tags.has(k) ? draft.tags.delete(k) : draft.tags.add(k); e.currentTarget.setAttribute("aria-pressed", String(draft.tags.has(k))); } }, t["t_" + k])))),
+      due || draft.weight !== "" ? weightBox : h("details", {}, h("summary", {}, t.addWeight), weightBox),
+      h("button", { className: "btn" }, logDate === S.today ? t.save : t.saveDay),
+      h("details", {}, h("summary", {}, t.otherDay), h("label", { htmlFor: "d" }, t.date), h("input", { id: "d", type: "date", value: logDate, max: S.today, onchange: (e) => { if (e.target.value) { logDate = e.target.value; render(); } } })))];
+}
+const TAGS = ["vomiting", "stool", "drinking", "cold", "food_change", "vet", "medication", "visitor", "away"];
 
 /* ---------- trends ---------- */
-const lower = (x) => (lang === "en" ? x.toLowerCase() : x);
-const dec = (m, v) => (m === "weight" ? v.toFixed(2) : String(Math.round(v)));
-function status(m, big) {
-  const a = S.analysis[m], name = t["m_" + m]; if (!a.n && m === "kcal") return null;
-  const title = { collecting: t.collecting(a.n, a.need), stable: t.v_stable(name), soft_check: t.v_soft(name), trend_down: a.onset_date && t.v_down(name, fmtFull(a.onset_date)), trend_up: t.v_up(name) }[a.status];
-  const sub = { collecting: t.collectingHelp, stable: a.mean && t.s_stable(dec(m, a.mean - 2 * a.sigma), dec(m, a.mean + 2 * a.sigma), t[m === "weight" ? "kg" : "kcal"]), soft_check: t.s_soft, trend_down: a.alert_date && t.s_down(fmtFull(a.alert_date)), trend_up: t.s_up }[a.status];
-  const icon = { soft_check: "?", trend_down: "▼", trend_up: "▲", stable: "✓", collecting: "…" }[a.status];
-  return big ? [h("h2", { className: "verdict" }, title), h("div", { className: "state " + a.status }, h("b", { "aria-hidden": "true" }, icon), h("span", {}, sub))]
-    : h("div", { className: "panel" }, h("div", { className: "state " + a.status }, h("b", { "aria-hidden": "true" }, icon), h("span", {}, h("b", {}, title), h("br"), sub)));
+const lower = (x) => (lang === "en" ? x.toLowerCase() : x), cut = () => (range ? new Date(Date.parse(S.today) - range * 864e5).toISOString().slice(0, 10) : "");
+function status(m) {
+  const a = S.analysis[m], name = t["m_" + m];
+  const title = { collecting: m === "weight" ? t.collecting(a.n, a.need) : t.v_none(name), stable: t.v_stable(name), trend_down: a.onset_date && t["v_down_" + (m === "weight" ? "weight" : "tap")](name, fmtFull(a.onset_date)), trend_up: t.v_up(name) }[a.status];
+  const sub = { collecting: m === "weight" ? t.collectingHelp : t.v_noneHelp, stable: m === "weight" ? t.s_stable((a.mean - 2 * a.sigma || 0).toFixed(2), (a.mean + 2 * a.sigma || 0).toFixed(2)) : t.s_stableTap(a.values.slice(-14).filter((v) => v <= 1).length, Math.min(14, a.n)), trend_down: a.alert_date && t.s_down(fmtFull(a.alert_date)), trend_up: t.s_up }[a.status];
+  return [h("h2", { className: "verdict" }, title), h("div", { className: "state " + a.status }, h("b", { "aria-hidden": "true" }, { trend_down: "▼", trend_up: "▲", stable: "✓", collecting: "…" }[a.status]), h("span", {}, sub))];
 }
-const key = (cls, text) => h("span", { className: "key" }, s("svg", { viewBox: "0 0 22 12", "aria-hidden": "true" }, cls === "band" ? s("rect", { class: cls, width: 22, height: 12 }) : s("line", { class: cls, x1: 1, x2: 21, y1: 6, y2: 6, "stroke-width": 2 })), text);
+const key = (cls, text) => h("span", { className: "key" }, s("svg", { viewBox: "0 0 22 12", "aria-hidden": "true" }, ["band", "less", "usual"].includes(cls) ? s("rect", { class: cls, width: cls === "band" ? 22 : 10, x: cls === "band" ? 0 : 6, height: 12, rx: 2 }) : s("line", { class: cls, x1: 1, x2: 21, y1: 6, y2: 6, "stroke-width": 2 })), text);
+const legend = (...k) => h("div", { className: "muted" }, h("figcaption", {}, k));
 const refLine = () => {
-  const r = +S.settings.ref_weight, w = S.logs.filter((l) => l.weight_kg != null).at(-1)?.weight_kg; if (!r || !w) return null;
+  const r = +S.settings.ref_weight, w = S.analysis.weight.values.at(-1) ?? S.logs.filter((l) => l.weight_kg != null).at(-1)?.weight_kg; if (!r || !w) return null;
   const p = ((w - r) / r) * 100, a = Math.abs(p).toFixed(1); return `${w.toFixed(2)} kg. ` + (a === "0.0" ? t.refSame(r) : p < 0 ? t.refLoss(a, r) : t.refGain(a, r));
 };
-function trend(m) {
-  const a = S.analysis[m]; if (!a.n) return m === "weight" ? h("section", { className: "panel" }, status(m, true)) : null;
-  const unit = t[m === "weight" ? "kg" : "kcal"], from = range ? new Date(Date.parse(S.today) - range * 864e5).toISOString().slice(0, 10) : "";
-  let idx = a.dates.map((_, i) => i).filter((i) => a.dates[i] > from); if (!idx.length) idx = a.dates.map((_, i) => i).slice(-1);
-  const ready = a.status !== "collecting", rolling = [];
-  if (ready && showRolling) for (const i of idx) if (i >= 14) { const w = a.values.slice(i - 14, i), mu = w.reduce((x, y) => x + y) / 14, sd = Math.max(Math.sqrt(w.reduce((q, x) => q + (x - mu) ** 2, 0) / 13), m === "weight" ? 0.04 : 0.05 * mu); rolling.push({ d: a.dates[i], lo: mu - 2 * sd, hi: mu + 2 * sd }); }
-  const tag = (d) => { const l = S.logs.find((q) => q.date === d); return [...(l?.tags ?? []).map((k) => t["t_" + k]), l?.note && l.note.slice(0, 48)].filter(Boolean).map((x) => "\n" + x).join(""); };
-  const pts = idx.map((i) => ({ d: a.dates[i], v: a.values[i], tip: `${fmtFull(a.dates[i])}\n${dec(m, a.values[i])} ${unit}${tag(a.dates[i])}` }));
-  const area = ready ? [pts[0], pts.at(-1)].map((p) => ({ d: p.d, lo: a.mean - 2 * a.sigma, hi: a.mean + 2 * a.sigma })) : [];
-  return h("section", { className: "panel" }, status(m, true), m === "weight" && refLine() && h("p", {}, refLine()),
-    h("div", {}, plot({ pts, area, rolling, H: 230, fmtDate, label: t["m_" + m] }), h("div", { className: "muted" }, h("figcaption", {}, key("l1", `${t.reading1} (${unit})`), ready && key("band", t.band), rolling.length > 1 && key("l2", t.rolling)))),
-    ready && m === "weight" && h("div", {}, h("label", { className: "check" }, h("input", { type: "checkbox", checked: showRolling, onchange: (e) => { showRolling = e.target.checked; render(); } }), t.showRolling), showRolling && h("p", { className: "muted" }, t.rollingHelp)),
-    ready && h("div", {}, h("h3", {}, t.cusum), plot({ pts: idx.map((i) => ({ d: a.dates[i], v: a.cusum[i], tip: `${fmtFull(a.dates[i])}\n${a.cusum[i].toFixed(1)} / 12` })), zero: true, threshold: 12, filled: true, H: 110, fmtDate, label: t.cusum }), h("div", { className: "muted" }, h("figcaption", {}, key("thr", t.threshold)))),
-    h("details", {}, h("summary", {}, t.table), h("div", { className: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, [t.date, `${t["m_" + m]} (${unit})`, t.cusum].map((x) => h("th", {}, x)))), h("tbody", {}, [...idx].reverse().map((i) => h("tr", {}, [fmtFull(a.dates[i]), dec(m, a.values[i]), ready ? a.cusum[i].toFixed(1) : ""].map((x) => h("td", {}, x)))))))));
+const table = (heads, rows) => h("details", {}, h("summary", {}, t.table), h("div", { className: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, heads.map((x) => h("th", {}, x)))), h("tbody", {}, rows.map((r) => h("tr", {}, r.map((x) => h("td", {}, x))))))));
+function weightView() {
+  const a = S.analysis.weight; if (!a.n) return h("section", { className: "panel" }, status("weight"));
+  let idx = a.dates.map((_, i) => i).filter((i) => a.dates[i] > cut()); if (!idx.length) idx = [a.n - 1];
+  const ready = a.status !== "collecting", rolling = ready && showRolling ? idx.filter((i) => i >= 4).map((i) => { const mu = a.values.slice(i - 4, i).reduce((x, y) => x + y) / 4; return { d: a.dates[i], lo: mu - 2 * a.sigma, hi: mu + 2 * a.sigma }; }) : [];
+  const pts = idx.map((i) => ({ d: a.dates[i], v: a.values[i], tip: `${fmtFull(a.dates[i])}\n${a.values[i].toFixed(2)} kg` })), area = ready ? [pts[0], pts.at(-1)].map((p) => ({ d: p.d, lo: a.mean - 2 * a.sigma, hi: a.mean + 2 * a.sigma })) : [];
+  return h("section", { className: "panel" }, status("weight"), refLine() && h("p", {}, refLine()),
+    h("div", {}, plot({ pts, area, rolling, dots: true, H: 230, fmtDate, label: t.m_weight }), legend(key("l1", `${t.reading1} (kg)`), ready && key("band", t.band), rolling.length > 1 && key("l2", t.rolling))),
+    ready && a.n > 5 && h("div", {}, h("label", { className: "check" }, h("input", { type: "checkbox", checked: showRolling, onchange: (e) => { showRolling = e.target.checked; render(); } }), t.showRolling), showRolling && h("p", { className: "muted" }, t.rollingHelp)),
+    ready && a.n > 3 && h("div", {}, h("h3", {}, t.cusum), plot({ pts: idx.map((i) => ({ d: a.dates[i], v: a.cusum[i], tip: `${fmtFull(a.dates[i])}\n${a.cusum[i].toFixed(1)} / 5` })), zero: true, threshold: 5, filled: true, H: 110, fmtDate, label: t.cusum }), legend(key("thr", t.threshold))),
+    table([t.date, "kg", ...(ready ? [t.cusum] : [])], [...idx].reverse().map((i) => [fmtFull(a.dates[i]), a.values[i].toFixed(2), ...(ready ? [a.cusum[i].toFixed(1)] : [])])));
+}
+function tapView(m) {
+  const a = S.analysis[m], span = Math.min(range || 180, 180), days = Array.from({ length: span }, (_, i) => new Date(Date.parse(S.today) - (span - 1 - i) * 864e5).toISOString().slice(0, 10));
+  const items = a.dates.map((d, i) => { const l = S.logs.find((q) => q.date === d); return { d, v: a.values[i], tip: [fmtFull(d), t[`${m}_${a.values[i]}`], ...(l?.tags ?? []).map((k) => t["t_" + k]), l?.note?.slice(0, 48)].filter(Boolean).join("\n") }; });
+  return h("section", { className: "panel" }, status(m), a.n > 0 && [h("div", {}, strip({ days, rows: [0, 1, 2, 3].map((v) => t[`${m}_${v}`]), items, fmtDate, label: t["m_" + m] }), legend(key("less", t.lessThan), key("usual", t.usualOrMore))), table([t.date, t["m_" + m]], [...items].reverse().filter((x) => x.d >= days[0]).map((x) => [fmtFull(x.d), t[`${m}_${x.v}`]]))]);
+}
+const sep = () => (lang === "zh" ? "，" : ". ");
+function photoRow(p) {
+  const o = p.observation, c = p.comparison, changed = c?.comparable ? Object.entries(c.signs).filter(([, v]) => v === "now").map(([k]) => t["sign_" + k]) : [];
+  const head = !o ? null : p.kind === "bowl" ? (o.food_visible ? t["left_" + o.left] : t.noBowl) : o.cat_visible ? [t["p_" + o.posture], o.image_quality !== "good" && t["q_" + o.image_quality]].filter(Boolean).join(sep()) : t.noCat;
+  return h("div", { className: "photo" }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: o?.description || t.photo, loading: "lazy" })),
+    h("div", {}, h("b", {}, fmtFull(p.date)), head && h("p", {}, head), o?.description && h("p", { className: "muted" }, o.description),
+      p.kind !== "bowl" && o?.cat_visible && h("p", {}, !c ? t.cmpNone : !c.comparable ? t.cmpCant : changed.length ? t.cmpDiff(fmtFull(c.ref_date), changed.join(lang === "zh" ? "、" : ", ")) : t.cmpSame(fmtFull(c.ref_date))),
+      changed.length > 0 && h("p", { className: "muted" }, c.evidence), p.error && h("p", { className: "muted" }, err(p.error)),
+      !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => api("DELETE", "photos/" + p.id)) }, t.remove)));
 }
 function photosView() {
-  return h("section", { className: "panel" }, h("h2", {}, t.recentPhotos), S.photos.length ? S.photos.slice(0, 12).map((p) => { const o = p.observation; return h("div", { className: "photo" },
-    h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: o?.description || t.photo, loading: "lazy" })),
-    h("div", {}, h("b", {}, fmtFull(p.date)), o ? [h("p", {}, [o.cat_visible && t["p_" + o.posture], o.image_quality !== "good" && t["q_" + o.image_quality]].filter(Boolean).join(lang === "zh" ? "，" : ". ")), h("p", { className: "muted" }, o.description), o.note_tags?.length > 0 && h("p", { className: "muted" }, `${t.fromNote}: `, o.note_tags.map((k) => t["n_" + k]).join(lang === "zh" ? "、" : ", "))] : p.error && h("p", { className: "muted" }, err(p.error)),
-      !S.demo && h("button", { className: "btn danger", onclick: twice(() => api("DELETE", "photos/" + p.id)) }, t.remove))); }) : h("p", { className: "muted" }, t.noPhotos));
+  const cats = S.photos.filter((p) => p.kind !== "bowl"), hit = S.photo_signs.filter((x) => x.flagged), n = Math.max(0, ...S.photo_signs.map((x) => x.of)), now = cats.find((p) => p.comparison?.comparable), ref = now && cats.find((p) => p.id === now.comparison.ref_id);
+  return h("section", { className: "panel" }, h("h2", { className: "verdict" }, hit.length ? t.ph_change(hit.map((x) => t["sign_" + x.sign]).join(lang === "zh" ? "、" : ", ")) : n ? t.ph_same : t.ph_wait),
+    h("div", { className: "state " + (hit.length ? "soft_check" : "") }, h("b", { "aria-hidden": "true" }, hit.length ? "?" : n ? "✓" : "…"), h("span", {}, hit.length ? hit.map((x) => t.ph_hits(t["sign_" + x.sign], x.hits, x.of)).join(" ") + " " + t.ph_care : n ? t.ph_sameHelp(n) : t.ph_waitHelp)),
+    ref && h("div", { className: "pair" }, [[ref, t.refPhoto], [now, t.newPhoto]].map(([p, l]) => h("figure", {}, h("img", { src: p.url, alt: l, loading: "lazy" }), h("figcaption", {}, `${l}${lang === "zh" ? "：" : ": "}${fmtFull(p.date)}`)))),
+    cats.length ? h("details", {}, h("summary", {}, t.allPhotos), S.photos.slice(0, 30).map(photoRow)) : null);
 }
 function vetText() {
   const E = T.en, out = [`${S.settings.cat_name || "Cat"}: home records to ${fmtFull(S.today, "en")}`], D = (d) => fmtFull(d, "en"), since = new Date(Date.parse(S.today) - 30 * 864e5).toISOString().slice(0, 10);
   const w = S.logs.filter((l) => l.weight_kg != null), last = w.at(-1), before = w.filter((l) => l.date <= since).at(-1), pc = (a, b) => `${a >= b ? "+" : "-"}${Math.abs(((a - b) / b) * 100).toFixed(1)}%`;
-  if (last) { out.push(`\nWeight: ${last.weight_kg.toFixed(2)} kg on ${D(last.date)}.`); if (before) out.push(`On ${D(before.date)}: ${before.weight_kg.toFixed(2)} kg (change ${pc(last.weight_kg, before.weight_kg)}).`); if (+S.settings.ref_weight) out.push(`Reference weight: ${S.settings.ref_weight} kg (now ${pc(last.weight_kg, +S.settings.ref_weight)}).`); }
-  const k = S.logs.filter((l) => l.kcal != null && l.date > since); if (k.length) out.push(`\nEnergy intake, last 30 days: average ${Math.round(k.reduce((a, l) => a + l.kcal, 0) / k.length)} kcal/day over ${k.length} recorded days.`);
-  for (const m of ["weight", "kcal"]) { const a = S.analysis[m]; if (a.status === "trend_down") out.push(`${E["m_" + m]} has been below its usual level since about ${D(a.onset_date)}.`); }
+  if (last) { out.push(`\nWeight: ${last.weight_kg.toFixed(2)} kg on ${D(last.date)}.`); if (before && before !== last) out.push(`On ${D(before.date)}: ${before.weight_kg.toFixed(2)} kg (change ${pc(last.weight_kg, before.weight_kg)}).`); if (+S.settings.ref_weight) out.push(`Reference weight: ${S.settings.ref_weight} kg (now ${pc(last.weight_kg, +S.settings.ref_weight)}).`); }
+  if (S.analysis.weight.status === "trend_down") out.push(`Weight has been drifting down since about ${D(S.analysis.weight.onset_date)}.`);
+  for (const m of ["appetite", "activity"]) { const r = S.logs.filter((l) => l[m] != null && l.date > since); if (r.length) out.push(`${m === "appetite" ? "\n" : ""}${E["m_" + m]}, last 30 days: less than usual on ${r.filter((l) => l[m] <= 1).length} of ${r.length} recorded days${m === "appetite" ? `, almost nothing on ${r.filter((l) => l[m] === 0).length}` : ""}.`); }
+  const signs = S.photo_signs.filter((x) => x.flagged); if (signs.length) out.push(`\nPhotos (AI comparison with an earlier photo, not validated): ${signs.map((x) => `${E["sign_" + x.sign].toLowerCase()} in ${x.hits} of ${x.of}`).join("; ")}.`);
   const ev = S.logs.filter((l) => l.date > since && (l.note || l.tags.length)).slice(-10); if (ev.length) out.push("\nOwner's notes, last 30 days:", ...ev.map((l) => `- ${D(l.date)}: ${[l.note, l.tags.map((x) => E["t_" + x].toLowerCase()).join(", ")].filter(Boolean).join(" / ")}`));
   const r = S.reports.filter((x) => x.status === "confirmed")[0]; if (r) out.push(`\nLatest blood test: ${D(r.report_date)}${r.clinic ? ", " + r.clinic : ""}`, ...r.results.map((x) => `- ${x.name}: ${x.qualifier}${x.value} ${x.unit}${x.ref_low != null || x.ref_high != null ? ` (ref ${x.ref_low ?? ""}-${x.ref_high ?? ""})` : ""}${oor(x) ? " outside range" : ""}`));
   return out.join("\n");
 }
 function trendsView() {
   const txt = vetText();
-  return [h("div", { className: "chips gap" }, [[30, t.last30], [90, t.last90], [0, t.all]].map(([n, l]) => h("button", { "aria-pressed": String(range === n), onclick: () => { range = n; render(); } }, l))), trend("weight"), trend("kcal"), photosView(),
+  return [h("div", { className: "chips gap" }, [[30, t.last30], [90, t.last90], [0, t.all]].map(([n, l]) => h("button", { "aria-pressed": String(range === n), onclick: () => { range = n; render(); } }, l))), weightView(), photosView(), tapView("appetite"), tapView("activity"),
     h("section", { className: "panel" }, h("h2", {}, t.vetSummary), h("p", { className: "muted" }, t.vetHelp), h("pre", { lang: "en" }, txt), h("button", { className: "btn alt", onclick: async () => { try { await navigator.clipboard.writeText(txt); toast(t.copied); } catch { toast(t.e_other); } } }, t.copy))];
 }
 
@@ -152,13 +205,11 @@ function labsView() {
 
 /* ---------- settings, method, sign in ---------- */
 function settingsView() {
-  const st = S.settings, f = (id, label, type, extra = {}) => h("div", {}, h("label", { htmlFor: id }, label), h("input", { id, type, value: st[id] ?? "", ...extra }));
-  const food = (x) => { const n = h("input", { "aria-label": t.foods, value: x?.name ?? "", maxLength: 60 }), k = h("input", { "aria-label": t.kcal100, type: "number", min: "0", max: "900", step: "any", value: x?.kcal100 ?? "", placeholder: "kcal" }), send = (active) => act(() => api(x ? "PUT" : "POST", "foods" + (x ? "/" + x.id : ""), { name: n.value, kcal100: k.value, active }));
-    return h("div", {}, h("div", { className: "food" }, n, k), h("div", { className: "actions" }, h("button", { className: "btn alt", onclick: send(x ? !!x.active : true) }, x ? t.update : t.add), x && h("button", { className: "link", onclick: send(!x.active) }, x.active ? t.hide : t.show))); };
-  return [h("section", { className: "panel" }, h("h2", {}, t.foods), h("p", { className: "muted" }, t.kcal100), S.foods.map(food), food(null)),
-    h("form", { className: "panel", onsubmit: act(() => api("PUT", "settings", Object.fromEntries(["cat_name", "ref_weight", "baseline_weight", "baseline_kcal"].map((k) => [k, document.getElementById(k).value])))) },
+  const st = S.settings, f = (id, label, type, extra = {}) => h("div", {}, h("label", { htmlFor: id }, label), h("input", { id, type, value: st[id] ?? "", ...extra })), ids = ["cat_name", "ref_weight", "scale", "baseline_weight"];
+  return [h("form", { className: "panel", onsubmit: act(() => api("PUT", "settings", Object.fromEntries(ids.map((k) => [k, document.getElementById(k).value])))) },
       h("div", { className: "row" }, f("cat_name", t.catName, "text"), f("ref_weight", `${t.refWeight} (kg)`, "number", { step: "0.01", min: "0.3", max: "20" })), h("p", { className: "muted" }, t.refHelp),
-      h("div", { className: "row" }, f("baseline_weight", `${t.baseStart}: ${lower(t.m_weight)}`, "date"), f("baseline_kcal", `${t.baseStart}: ${lower(t.m_kcal)}`, "date")), h("p", { className: "muted" }, t.baseHelp), h("button", { className: "btn" }, t.saveSettings)),
+      h("div", {}, h("label", { htmlFor: "scale" }, t.scale), h("select", { id: "scale" }, ["pet", "held"].map((v) => h("option", { value: v, selected: (st.scale || "pet") === v }, t["scale_" + v])))),
+      f("baseline_weight", t.baseStart, "date"), h("p", { className: "muted" }, t.baseHelp), h("button", { className: "btn" }, t.saveSettings)),
     h("section", { className: "panel" }, h("p", {}, t.privacy), h("a", { href: "/api/export" }, t.exportData), h("p", { className: "muted" }, t.exportHelp))];
 }
 const methodView = () => [[t.m1, t.m1t], [t.m2, t.m2t, true], [t.m3, t.m3t], [t.m4, t.m4t]].map(([a, b, fig]) => h("section", { className: "panel" }, h("h2", {}, a), h("p", {}, b), fig && [h("img", { className: "plot", src: "/detection.png", alt: t.m2t }), h("p", { className: "muted" }, t.m2c)]));
@@ -166,7 +217,7 @@ function signin(e) {
   const p = h("input", { id: "pc", type: "password", autocomplete: "current-password", required: true });
   return h("form", { className: "signin", onsubmit: act(() => api("POST", "login", { passcode: p.value }), "") }, h("div", { className: "panel" }, h("h1", {}, "MultiGuard Diary"), h("p", { className: "muted" }, e ? err(e) : t.signinHelp), h("div", {}, h("label", { htmlFor: "pc" }, t.passcode), p), h("div", { className: "actions" }, h("button", { className: "btn" }, t.signin), h("a", { href: "/demo" }, t.openDemo))));
 }
-function go(x) { tab = x; reviewing = null; render(); scrollTo(0, 0); }
+function go(x) { if (rec) return; tab = x; reviewing = null; render(); scrollTo(0, 0); }
 let bootError = null;
 function render() {
   t = T[lang]; document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";

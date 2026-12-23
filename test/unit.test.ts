@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { analyse } from "../src/detector.ts";
+import { photoSigns, taps, weight, type Comparison, type Verdict } from "../src/detector.ts";
 import { cleanLab, normUnit } from "../src/labs.ts";
 import { analyseLogs } from "../src/state.ts";
 import { demoState } from "../src/demo.ts";
 import T from "../public/i18n.js";
 
 for (const c of JSON.parse(readFileSync(new URL("./golden.json", import.meta.url), "utf8")))
-  test(`detector matches Python: ${c.name}`, () => {
-    const got: any = analyse(c.values, c.floors);
+  test(`detector matches Python: ${c.kind} ${c.name}`, () => {
+    const got: any = c.kind === "weight" ? weight(c.values, c.scale) : taps(c.values);
     for (const [k, v] of Object.entries<any>(c.expected)) {
       if (Array.isArray(v)) v.forEach((x, i) => assert.ok(Math.abs(x - got[k][i]) < 1e-9));
       else if (typeof v === "number") assert.ok(Math.abs(v - got[k]) < 1e-9, `${k}: ${v} vs ${got[k]}`);
@@ -33,12 +33,20 @@ test("misread values are flagged, not silently accepted", () => {
   assert.equal(lab({ code: "K", name: "K", value: "4,1", unit: "mmol/L" }), null);
   assert.equal(lab({ code: "K", name: "K", value: null, unit: "mmol/L" }), null);
 });
-test("zero intake counts, missing intake does not", () => {
-  const l = (i: number, kcal: number | null) => ({ date: `2026-01-${String(i + 1).padStart(2, "0")}`, weight_kg: null, kcal, meals: [], note: "", tags: [] });
-  const a = analyseLogs([...Array.from({ length: 15 }, (_, i) => l(i, 220 + (i % 3) * 5)), l(15, null), l(16, 0)], {});
-  assert.equal(a.kcal.n, 16); assert.equal(a.kcal.status, "soft_check"); assert.equal(a.weight.status, "collecting");
+test("days without a record are skipped, not read as normal", () => {
+  const l = (i: number, appetite: number | null) => ({ date: `2026-01-${String(i + 1).padStart(2, "0")}`, weight_kg: null, appetite, activity: null, note: "", tags: [] });
+  const a = analyseLogs([1, null, 1, null, null, 1, 0].map((v, i) => l(i, v)), {});
+  assert.equal(a.appetite.n, 4); assert.equal(a.appetite.status, "trend_down"); assert.equal(a.weight.status, "collecting"); assert.equal(a.activity.status, "collecting");
+});
+test("a photo sign needs repeated evidence from comparable photos", () => {
+  const c = (thinner: Verdict, comparable = true): Comparison => ({ ref_id: "r", ref_date: "2026-01-01", comparable, evidence: "", signs: { thinner, rougher_coat: "same", narrower_eyes: "unknown", more_hunched: "before" } });
+  const thin = (x: Comparison[]) => photoSigns(x)[0];
+  assert.equal(thin([c("now")]).flagged, false);
+  assert.equal(thin([c("now"), c("now"), c("now", false)]).flagged, false);
+  assert.deepEqual(thin([c("same"), c("now"), c("same"), c("now"), c("now")]), { sign: "thinner", hits: 3, of: 5, flagged: true });
+  assert.equal(thin([c("now"), c("now"), c("now"), ...Array(5).fill(c("same"))]).flagged, false);
 });
 test("demo shows a real detection and works on any date", () => {
-  for (const d of ["2026-12-23", "2027-03-01"]) { const s = demoState(d); assert.equal(s.analysis.weight.status, "trend_down"); assert.ok(s.analysis.weight.onset_date! < d); assert.ok(s.reports.every((r) => r.results.every((x) => !x.warnings.length))); }
+  for (const d of ["2026-12-23", "2027-03-01"]) { const s = demoState(d); assert.equal(s.analysis.weight.status, "trend_down"); assert.ok(s.analysis.weight.onset_date! < d); assert.equal(s.photo_signs[0].flagged, true); assert.ok(s.reports.every((r) => r.results.every((x) => !x.warnings.length))); }
 });
 test("both languages have the same strings", () => assert.deepEqual(Object.keys(T.en).sort(), Object.keys(T.zh).sort()));

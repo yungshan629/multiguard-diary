@@ -1,7 +1,8 @@
 import { type Env, HttpError } from "./env.ts";
 import { login, logout, signedIn } from "./auth.ts";
 import { cleanLab, type LabRow } from "./labs.ts";
-import { readPhoto, readReport } from "./gemini.ts";
+import { comparePhotos, describeCat, hearNote, readBowl, readReport, TAGS, type Media } from "./gemini.ts";
+import { photoSigns, type Comparison } from "./detector.ts";
 import { addDays, analyseLogs, localDate, type Log } from "./state.ts";
 import { demoState } from "./demo.ts";
 import { deleteFile, getFile, putFile } from "./files.ts";
@@ -9,13 +10,12 @@ import { deleteFile, getFile, putFile } from "./files.ts";
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (s: unknown): s is string => typeof s === "string" && ISO.test(s) && !Number.isNaN(Date.parse(s)) && addDays(s, 0) === s;
 const text = (x: unknown, max: number) => (typeof x === "string" ? x : "").trim().slice(0, max);
-const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf" };
-const TAGS = ["cold", "food_change", "vet", "medication", "visitor", "away"];
-const SETTINGS = ["cat_name", "ref_weight", "baseline_weight", "baseline_kcal"];
+const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf", "audio/wav": "wav" };
+const SETTINGS = ["cat_name", "ref_weight", "baseline_weight", "scale"];
 
 async function logs(env: Env): Promise<Log[]> {
-  const { results } = await env.DB.prepare("SELECT date, weight_kg, kcal, meals, note, tags FROM daily_logs ORDER BY date").all<any>();
-  return results.map((r) => ({ ...r, meals: JSON.parse(r.meals), tags: JSON.parse(r.tags) }));
+  const { results } = await env.DB.prepare("SELECT date, weight_kg, appetite, activity, note, tags FROM daily_logs ORDER BY date").all<any>();
+  return results.map((r) => ({ ...r, tags: JSON.parse(r.tags) }));
 }
 async function settings(env: Env): Promise<Record<string, string>> {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings").all<{ key: string; value: string }>();
@@ -23,18 +23,18 @@ async function settings(env: Env): Promise<Record<string, string>> {
 }
 
 async function state(env: Env) {
-  const [l, s, foods, photos, reports, results] = await Promise.all([
+  const [l, s, photos, reports, results] = await Promise.all([
     logs(env), settings(env),
-    env.DB.prepare("SELECT id, name, kcal100, active FROM foods ORDER BY id").all(),
-    env.DB.prepare("SELECT id, date, observation, error FROM photos ORDER BY date DESC, created_at DESC LIMIT 60").all<any>(),
+    env.DB.prepare("SELECT id, date, kind, observation, comparison, error FROM photos ORDER BY date DESC, created_at DESC LIMIT 120").all<any>(),
     env.DB.prepare("SELECT id, status, report_date, clinic, error, raw_extraction, file_key IS NOT NULL AS has_file FROM lab_reports ORDER BY report_date DESC, created_at DESC").all<any>(),
     env.DB.prepare("SELECT * FROM lab_results ORDER BY report_id, position").all<any>(),
   ]);
   const by: Record<string, any[]> = {};
   for (const r of results.results) (by[r.report_id] ??= []).push(r);
   return {
-    demo: false, today: localDate(env.TIMEZONE), settings: s, logs: l, foods: foods.results, ai: Boolean(env.GEMINI_API_KEY),
-    photos: photos.results.map((p) => ({ ...p, url: `/api/files/photo/${p.id}`, observation: p.observation && JSON.parse(p.observation) })),
+    demo: false, today: localDate(env.TIMEZONE), settings: s, logs: l, ai: Boolean(env.GEMINI_API_KEY),
+    photos: photos.results.map((p) => ({ ...p, url: `/api/files/photo/${p.id}`, observation: p.observation && JSON.parse(p.observation), comparison: p.comparison && JSON.parse(p.comparison) })),
+    photo_signs: photoSigns(photos.results.filter((p) => p.comparison && p.date >= (s.baseline_weight ?? "")).reverse().map((p) => JSON.parse(p.comparison) as Comparison)),
     reports: reports.results.map(({ raw_extraction, ...r }) => ({ ...r, has_file: Boolean(r.has_file),
       results: r.status === "draft" ? draftRows(raw_extraction) : by[r.id] ?? [] })),
     analysis: analyseLogs(l, s),
@@ -43,25 +43,26 @@ async function state(env: Env) {
 const draftRows = (raw: string | null): LabRow[] =>
   raw ? (JSON.parse(raw).results ?? []).slice(0, 80).map(cleanLab).filter((x: LabRow | null) => x !== null) : [];
 
+/** Updates only the fields that were sent, so a single tap never overwrites the rest of the day. */
 async function saveLog(env: Env, date: string, b: any) {
   if (!isDate(date) || date > addDays(localDate(env.TIMEZONE), 1)) throw new HttpError(400, "bad_date");
-  const w = b.weight_kg === null || b.weight_kg === "" || b.weight_kg === undefined ? null : Number(b.weight_kg);
-  if (w !== null && !(w >= 0.3 && w <= 20)) throw new HttpError(400, "bad_weight");
-  const { results: foods } = await env.DB.prepare("SELECT id, name, kcal100 FROM foods").all<{ id: number; name: string; kcal100: number | null }>();
-  const old = await env.DB.prepare("SELECT meals FROM daily_logs WHERE date = ?").bind(date).first<{ meals: string }>();
-  const frozen: any[] = old ? JSON.parse(old.meals) : [];
-  const meals = (Array.isArray(b.meals) ? b.meals : []).slice(0, 20).map((m: any) => {
-    const f = foods.find((x) => x.id === Number(m.food_id)), g = Number(m.g);
-    if (!f || m.g === "" || m.g === null || !(g >= 0 && g <= 1000)) throw new HttpError(400, "bad_meal");
-    // Editing an old day must not re-price it with today's food label.
-    return { food_id: f.id, name: f.name, g, kcal100: frozen.find((x) => x.food_id === f.id)?.kcal100 ?? f.kcal100 };
-  });
-  const known = meals.length > 0 && meals.every((m: any) => m.kcal100 !== null || m.g === 0);
-  const kcal = known ? Math.round(meals.reduce((a: number, m: any) => a + (m.g * (m.kcal100 ?? 0)) / 100, 0)) : null;
-  const tags = (Array.isArray(b.tags) ? b.tags : []).filter((t: string) => TAGS.includes(t));
-  await env.DB.prepare(`INSERT INTO daily_logs (date, weight_kg, meals, kcal, note, tags, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7)
-    ON CONFLICT(date) DO UPDATE SET weight_kg=?2, meals=?3, kcal=?4, note=?5, tags=?6, updated_at=?7`)
-    .bind(date, w, JSON.stringify(meals), kcal, text(b.note, 1000), JSON.stringify(tags), new Date().toISOString()).run();
+  const set: Record<string, string | number | null> = {};
+  if ("weight_kg" in b) {
+    const w = b.weight_kg === null || b.weight_kg === "" ? null : Number(b.weight_kg);
+    if (w !== null && !(w >= 0.3 && w <= 20)) throw new HttpError(400, "bad_weight");
+    set.weight_kg = w;
+  }
+  for (const k of ["appetite", "activity"]) if (k in b) {
+    if (b[k] !== null && ![0, 1, 2, 3].includes(b[k])) throw new HttpError(400, "bad_level");
+    set[k] = b[k];
+  }
+  if ("note" in b) set.note = text(b.note, 1000);
+  if ("tags" in b) set.tags = JSON.stringify((Array.isArray(b.tags) ? b.tags : []).filter((t: string) => TAGS.includes(t)));
+  const cols = Object.keys(set); // fixed names from the code above, never from the request
+  if (!cols.length) throw new HttpError(400, "bad_json");
+  await env.DB.prepare(`INSERT INTO daily_logs (date, updated_at, ${cols.join(", ")}) VALUES (?, ?, ${cols.map(() => "?").join(", ")})
+    ON CONFLICT(date) DO UPDATE SET updated_at = excluded.updated_at, ${cols.map((c) => `${c} = excluded.${c}`).join(", ")}`)
+    .bind(date, new Date().toISOString(), ...Object.values(set)).run();
   await recordAlerts(env);
 }
 
@@ -70,42 +71,63 @@ async function recordAlerts(env: Env) {
   const a = analyseLogs(await logs(env), await settings(env));
   const ins = Object.entries(a).filter(([, s]) => s.status === "trend_down").map(([m, s]) =>
     env.DB.prepare("INSERT OR IGNORE INTO alerts (metric, onset, raised_on, detail) VALUES (?,?,?,?)")
-      .bind(m, s.onset_date, s.alert_date, JSON.stringify({ mean: s.mean, sigma: s.sigma, cusum: s.lo, value: s.values.at(-1) })));
+      .bind(m, s.onset_date, s.alert_date, JSON.stringify({ mean: s.mean, cusum: s.cusum?.at(-1), value: s.values.at(-1), n: s.n })));
   if (ins.length) await env.DB.batch(ins);
 }
 
-async function upload(req: Request, maxMb: number, pdf: boolean) {
+async function upload(req: Request, maxMb: number, allowed: "image" | "report" | "audio"): Promise<Media> {
   const mime = (req.headers.get("content-type") ?? "").split(";")[0].trim();
-  if (!EXT[mime] || (mime === "application/pdf" && !pdf)) throw new HttpError(415, "bad_file_type");
+  const ok = allowed === "audio" ? mime === "audio/wav" : mime in EXT && mime !== "audio/wav" && (allowed === "report" || mime !== "application/pdf");
+  if (!ok) throw new HttpError(415, "bad_file_type");
   if (Number(req.headers.get("content-length") ?? 0) > maxMb * 1e6) throw new HttpError(413, "file_too_big");
   const bytes = await req.arrayBuffer();
   if (!bytes.byteLength) throw new HttpError(400, "empty_file");
   if (bytes.byteLength > maxMb * 1e6) throw new HttpError(413, "file_too_big");
   // Trust the first bytes, not the declared type.
   const b = new Uint8Array(bytes, 0, Math.min(12, bytes.byteLength)), at = (i: number, s: string) => [...s].every((c, j) => b[i + j] === c.charCodeAt(0));
-  const real = at(0, "%PDF") ? "application/pdf" : b[0] === 0xff && b[1] === 0xd8 ? "image/jpeg" : at(1, "PNG") ? "image/png" : at(0, "RIFF") && at(8, "WEBP") ? "image/webp" : "";
+  const real = at(0, "%PDF") ? "application/pdf" : b[0] === 0xff && b[1] === 0xd8 ? "image/jpeg" : at(1, "PNG") ? "image/png" : at(0, "RIFF") && at(8, "WEBP") ? "image/webp" : at(0, "RIFF") && at(8, "WAVE") ? "audio/wav" : "";
   if (real !== mime) throw new HttpError(415, "bad_file_type");
   return { mime, bytes };
 }
 const errCode = (e: unknown) => (e instanceof HttpError ? e.code : (console.error(e), "ai_failed"));
 
+const load = async (env: Env, p: { file_key: string; mime: string }): Promise<Media | null> => {
+  const f = await getFile(env, p.file_key);
+  return f === null ? null : { mime: p.mime, bytes: await new Response(f).arrayBuffer() };
+};
+
 async function addPhoto(req: Request, env: Env, url: URL) {
-  const date = url.searchParams.get("date"), lang = url.searchParams.get("lang") ?? "zh";
-  if (!isDate(date)) throw new HttpError(400, "bad_date");
-  const file = await upload(req, 6, false), id = crypto.randomUUID(), file_key = `photos/${id}.${EXT[file.mime]}`;
+  const date = url.searchParams.get("date"), lang = url.searchParams.get("lang") ?? "zh", kind = url.searchParams.get("kind") === "bowl" ? "bowl" : "cat";
+  if (!isDate(date) || date > addDays(localDate(env.TIMEZONE), 1)) throw new HttpError(400, "bad_date");
+  const file = await upload(req, 6, "image"), id = crypto.randomUUID(), file_key = `photos/${id}.${EXT[file.mime]}`;
   await putFile(env, file_key, file.mime, file.bytes);
-  const now = new Date().toISOString();
-  await env.DB.prepare("INSERT INTO photos (id, date, file_key, mime, created_at) VALUES (?,?,?,?,?)").bind(id, date, file_key, file.mime, now).run();
-  // The photo is already safe; a failed description must not lose it.
-  const log = await env.DB.prepare("SELECT note FROM daily_logs WHERE date = ?").bind(date).first<{ note: string }>();
-  let observation = null, error = null;
-  try { observation = await readPhoto(env, file, log?.note ?? "", lang); } catch (e) { error = errCode(e); }
-  await env.DB.prepare("UPDATE photos SET observation = ?, error = ? WHERE id = ?").bind(observation && JSON.stringify(observation), error, id).run();
-  return { id, observation, error };
+  await env.DB.prepare("INSERT INTO photos (id, date, kind, file_key, mime, created_at) VALUES (?,?,?,?,?,?)").bind(id, date, kind, file_key, file.mime, new Date().toISOString()).run();
+  // The photo is already safe; a failed reading must not lose it.
+  let observation: any = null, comparison: Comparison | null = null, error: string | null = null;
+  try {
+    if (kind === "bowl") {
+      const { results } = await env.DB.prepare("SELECT file_key, mime FROM photos WHERE date = ? AND kind = 'bowl' AND id <> ? ORDER BY created_at DESC LIMIT 2").bind(date, id).all<{ file_key: string; mime: string }>();
+      const earlier = (await Promise.all(results.reverse().map((p) => load(env, p)))).filter((p) => p !== null);
+      observation = await readBowl(env, [...earlier, file], lang);
+    } else {
+      observation = await describeCat(env, file, lang);
+      if (observation.cat_visible && observation.image_quality === "good") {
+        // Reference: the earliest clear photo from the same angle since the baseline date.
+        const start = (await settings(env)).baseline_weight ?? "";
+        const ref = await env.DB.prepare(`SELECT id, date, file_key, mime FROM photos WHERE kind = 'cat' AND date >= ? AND date < ? AND json_extract(observation, '$.cat_visible') = 1
+          AND json_extract(observation, '$.image_quality') = 'good' AND json_extract(observation, '$.view') = ? ORDER BY date, created_at LIMIT 1`)
+          .bind(start, date, observation.view).first<{ id: string; date: string; file_key: string; mime: string }>();
+        const old = ref && (await load(env, ref));
+        if (ref && old) comparison = { ref_id: ref.id, ref_date: ref.date, ...(await comparePhotos(env, old, file, lang)) };
+      }
+    }
+  } catch (e) { error = errCode(e); }
+  await env.DB.prepare("UPDATE photos SET observation = ?, comparison = ?, error = ? WHERE id = ?").bind(observation && JSON.stringify(observation), comparison && JSON.stringify(comparison), error, id).run();
+  return { id, kind, observation, comparison, error };
 }
 
 async function addReport(req: Request, env: Env) {
-  const file = await upload(req, 8, true);
+  const file = await upload(req, 8, "report");
   const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", file.bytes))].map((x) => x.toString(16).padStart(2, "0")).join("");
   const dup = await env.DB.prepare("SELECT id, status, error FROM lab_reports WHERE sha256 = ?").bind(sha).first<{ id: string; status: string; error: string | null }>();
   if (dup && !(dup.status === "draft" && dup.error)) return { id: dup.id, duplicate: true };
@@ -167,25 +189,21 @@ async function api(req: Request, env: Env): Promise<Response> {
     }
     case "PUT logs": await saveLog(env, b, await json()); break;
     case "DELETE logs": await env.DB.prepare("DELETE FROM daily_logs WHERE date = ?").bind(b ?? "").run(); break;
-    case "POST foods": case "PUT foods": {
-      const f = await json(), name = text(f.name, 60), k = f.kcal100 === null || f.kcal100 === "" || f.kcal100 === undefined ? null : Number(f.kcal100);
-      if (!name || (k !== null && !(k >= 0 && k <= 900))) throw new HttpError(400, "bad_food");
-      if (m === "POST") await env.DB.prepare("INSERT INTO foods (name, kcal100) VALUES (?, ?)").bind(name, k).run();
-      else await env.DB.prepare("UPDATE foods SET name = ?, kcal100 = ?, active = ? WHERE id = ?").bind(name, k, f.active === false ? 0 : 1, Number(b)).run();
-      break;
-    }
     case "PUT settings": {
       const s = await json(), ops = [];
       for (const k of SETTINGS) if (typeof s[k] === "string") {
         const v = text(s[k], 40);
         if (k.startsWith("baseline_") && v && !isDate(v)) throw new HttpError(400, "bad_date");
         if (k === "ref_weight" && v && !(Number(v) >= 0.3 && Number(v) <= 20)) throw new HttpError(400, "bad_weight");
+        if (k === "scale" && v !== "pet" && v !== "held") throw new HttpError(400, "bad_json");
         ops.push(env.DB.prepare("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2").bind(k, v));
       }
       if (ops.length) await env.DB.batch(ops);
       break;
     }
     case "POST photos": return Response.json(await addPhoto(req, env, url));
+    // The recording is read once and never stored; the owner checks the text before saving it.
+    case "POST voice": return Response.json(await hearNote(env, await upload(req, 5, "audio")));
     case "DELETE photos": await remove(env, "photos", b); break;
     case "POST reports": return Response.json(await addReport(req, env));
     case "PUT reports": { const body = await json(); return Response.json(await confirmReport(env, b, { ...body, manual: b === "new" })); }

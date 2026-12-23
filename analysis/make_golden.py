@@ -1,16 +1,12 @@
 """Writes test/golden.json: inputs and reference outputs the TypeScript port must match."""
 import json, pathlib, random
-from detector import analyse
+from detector import weight, taps
 rnd = random.Random(7); cases = []
-def add(name, v, **f): cases.append({"name": name, "values": v, "floors": f, "expected": analyse(v, **f)})
-g = lambda n, mu, sd, slope=0: [round(mu + rnd.gauss(0, sd) + slope * max(0, i - 20), 2) for i in range(n)]
-add("too_few", g(9, 4.4, .05), floor_abs=.04)
-add("exactly_baseline", g(14, 4.4, .05), floor_abs=.04)
-add("stable", g(80, 4.4, .05), floor_abs=.04)
-add("slow_decline", g(80, 4.4, .05, -.006), floor_abs=.04)
-add("rise", g(80, 4.4, .05, .006), floor_abs=.04)
-add("constant_then_typo", [4.4] * 30 + [0.44], floor_abs=.04)
-add("kcal_decline", g(90, 230, 25, -1.2), floor_rel=.05)
-add("decline_then_recovery", g(60, 4.4, .05, -.008) + g(40, 4.4, .05), floor_abs=.04)
+g = lambda n, slope=0, sd=.05: [round(4.4 + rnd.gauss(0, sd) + slope * max(0, i - 6), 2) for i in range(n)]
+def w(name, v, scale="pet"): cases.append({"kind": "weight", "name": name, "values": v, "scale": scale, "expected": weight(v, scale)})
+def t(name, v): cases.append({"kind": "taps", "name": name, "values": v, "expected": taps(v)})
+w("too_few", g(2)); w("just_enough", g(3)); w("stable", [4.4, 4.42, 4.38, 4.41, 4.37, 4.42, 4.4, 4.39]); w("slow_decline", g(26, -.02)); w("rise", g(26, .02))
+w("typo", [4.4] * 8 + [0.44]); w("held", g(26, -.02, .1), "held"); w("recovery", g(20, -.02) + g(20))
+t("none_recorded", []); t("ordinary", [2, 2, 1, 2, 2, 3, 2, 2, 2, 1, 2]); t("less_for_days", [2] * 10 + [1, 1, 0, 1, 2, 1]); t("recovers", [1] * 6 + [2] * 25)
 p = pathlib.Path(__file__).parent.parent / "test" / "golden.json"
 p.write_text(json.dumps(cases)); print([(c["name"], c["expected"]["status"]) for c in cases])

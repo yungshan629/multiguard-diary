@@ -1,27 +1,28 @@
+const lowerFirst = (x) => x.charAt(0).toLowerCase() + x.slice(1);
 const T = {
   en: {
     log: "Today", trends: "Trends", labs: "Blood tests", settings: "Settings", method: "How it works", other: "中文", signout: "Sign out",
     demoNote: "You are looking at a demo. The cat, the clinics and every number here are invented. The detector is the real one.",
     passcode: "Passcode", signin: "Sign in", signinHelp: "This diary is private. The public demo needs no passcode.", openDemo: "Open the demo",
-    date: "Date", weight: "Weight", food: "Food eaten", foodHelp: "Leave a food blank if you did not track it. Enter 0 if none was eaten.", noFoods: "Add the foods you use, with the calories on the label, to track intake.", addFoods: "Add foods",
-    note: "One line about today", noteHint: "Slower at breakfast, asked to go out twice", happened: "Anything that could explain a change?",
+    date: "Date", weight: "Weight", 
+    
     t_cold: "Cold day", t_food_change: "Food changed", t_vet: "Vet visit", t_medication: "Medication changed", t_visitor: "Visitors or noise", t_away: "I was away",
-    photo: "Photo", save: "Save today", saveDay: "Save this day", saved: "Saved", saving: "Saving…", reading: "Describing the photo…", photoFail: "Diary and photo saved. The photo could not be described: ",
-    kcalNow: (k) => `${k} kcal so far`, kcalUnknown: "Total unavailable: a food has no calorie value.",
-    m_weight: "Weight", m_kcal: "Energy intake", kg: "kg", kcal: "kcal",
-    collecting: (n, need) => `Building the baseline: ${n} of ${need} readings`, collectingHelp: "No alerts until the baseline is complete. Daily readings get there fastest.",
-    v_stable: (m) => `${m} is within the usual range`, v_soft: (m) => `The latest ${m.toLowerCase()} reading is unusually low`, v_down: (m, d) => `${m} has been drifting down since about ${d}`, v_up: (m) => `${m} is above the baseline`,
-    s_soft: "One low reading is not a trend. Measure again tomorrow, and note anything that could explain it.",
-    s_down: (d) => `Raised on ${d}. This is a change from the usual, not a diagnosis. Worth showing the vet summary below to a vet.`,
-    s_up: "Higher than the baseline period. Reset the baseline in Settings if this is the new normal.",
-    s_stable: (a, b, u) => `Usual range ${a} to ${b} ${u}, fixed from the baseline period.`,
+    photo: "Photo", save: "Save today", saveDay: "Save this day", saved: "Saved", saving: "Saving…", 
+    
+    
+    
+    
+    
+    
+    
+    
     refLoss: (p, r) => `${p}% below the reference weight of ${r} kg`, refGain: (p, r) => `${p}% above the reference weight of ${r} kg`, refSame: (r) => `Same as the reference weight of ${r} kg`,
-    band: "Usual range (fixed)", reading1: "Reading", rolling: "Rolling 14-day range", showRolling: "Compare with a rolling 14-day range", rollingHelp: "The rolling range sinks with the readings, so a slow decline rarely stands out.",
+    reading1: "Reading", 
     cusum: "Accumulated evidence of decline", threshold: "Alert line", table: "Show as a table", last30: "30 days", last90: "90 days", all: "All",
-    recentPhotos: "Photos and what they show", noPhotos: "No photos yet.", observed: "Photo", fromNote: "From your note", remove: "Delete", removeAsk: "Press again to delete",
+    remove: "Delete", removeAsk: "Press again to delete",
     q_dark: "Too dark to rely on", q_blurred: "Blurred", q_partly_hidden: "Partly hidden",
     p_curled: "Curled up", p_loaf: "Loaf, paws tucked", p_stretched: "Stretched out", p_sitting: "Sitting", p_standing: "Standing", p_hunched: "Hunched", p_unclear: "Posture unclear",
-    n_eating_less: "eating less", n_eating_more: "eating more", n_vomiting: "vomiting", n_stool_change: "stool change", n_drinking_more: "drinking more", n_quieter: "quieter", n_more_active: "more active", n_medication_change: "medication change", n_food_change: "food change", n_visitor_or_noise: "visitors or noise",
+    
     vetSummary: "Summary for the vet", vetHelp: "Plain English, built from your records only.", copy: "Copy", copied: "Copied",
     uploadTitle: "Add a blood test", uploadHelp: "PDF or a clear photo. The values are read for you, then you check them. Nothing is saved to the charts until you confirm.", upload: "Choose file", uploading: "Reading the report. This can take up to a minute…", manual: "Type values in instead",
     noAi: "Automatic reading is off because no Gemini key is set. You can still upload the file and type the values in.",
@@ -29,39 +30,57 @@ const T = {
     analyte: "Test", value: "Value", unit: "Unit", low: "Ref. low", high: "Ref. high",
     w_unit: "This unit is not recognised, so the value will not be charted.", w_implausible: "This number looks far out. Check the decimal point.", w_range: "The low end of the range is above the high end.", w_flag: "The report's own high/low mark does not agree with these numbers.",
     draft: "Waiting for your check", review: "Check values", noReports: "No blood tests yet.", labTrends: "Changes over time", labHelp: "Older results in mg/dL are converted so clinics can be compared. The shaded range is the one printed on each report. Laboratories differ, so small changes between clinics may not be real.", vsPrev: (p) => `${p} since the previous test`, outside: "Outside the report's range", reports: "Reports", edit: "Edit", original: "Original", dup: "This file is already in the diary.", latest: "Latest",
-    catName: "Cat's name", refWeight: "Reference weight", refHelp: "A healthy past weight. It stays put even when you reset the baseline.", baseStart: "Baseline starts", baseHelp: "The first 14 readings from this date set the usual range. Move it only after a real change, such as recovery from treatment or a new food. Resetting it clears any current alert.",
-    foods: "Foods", kcal100: "kcal per 100 g", add: "Add", hide: "Hide", show: "Show", update: "Save", saveSettings: "Save settings", exportData: "Download all data", exportHelp: "Everything except the photos and original files, as JSON.",
-    privacy: "Photos and reports go to Google Gemini to be read. On Gemini's free tier Google may use them to improve its products. Cover your name and address on reports, or use a paid key.",
-    m1: "Why the baseline is fixed", m1t: "Most trackers compare today with the last two weeks. If a cat loses weight slowly, those two weeks sink too, and the change is easy to miss. MultiGuard freezes the usual range from an early stable period and adds up small shortfalls until they are unlikely to be chance (a CUSUM chart).",
-    m2: "What the simulation shows", m2t: "With every rule tuned to the same 10% false-alarm rate over 90 days, a weight loss of 0.5% a week was noticed in 100% of simulated cats with the fixed baseline, 77% with a rolling 30-day baseline and 39% with a rolling 14-day baseline. At the setting used in this app, the false-alarm rate is 15% per 90 days.", m2c: "Simulated data, 8,000 runs per point, day-to-day correlation 0.3.",
-    m3: "Where the AI stops", m3t: "A vision model transcribes blood tests and describes photos. It never decides whether something is wrong. Lab values are cross-checked for units, decimal slips and mismatched flags, and a person confirms them. Photo descriptions are shown but do not feed the detector.",
+    catName: "Cat's name", refWeight: "Reference weight", 
+    saveSettings: "Save settings", exportData: "Download all data", 
+    
+    
+    m2: "What the simulation shows", 
+    m3: "Where the AI stops", 
     m4: "What this is not", m4t: "It is not a diagnostic tool and has not been validated on real clinical outcomes. A quiet chart does not mean a healthy cat.", code: "Code on GitHub",
-    e_wrong_passcode: "That passcode is not right.", e_too_many_attempts: "Too many attempts. Wait 15 minutes.", e_not_configured: "The server secrets are not set up yet. See the README.", e_signed_out: "You have been signed out.", e_bad_weight: "Weight must be between 0.3 and 20 kg.", e_bad_meal: "Food amounts must be between 0 and 1000 g.", e_bad_date: "Check the date.", e_bad_file_type: "Use a PDF, JPEG, PNG or WebP file.", e_file_too_big: "That file is too big.", e_ai_failed: "the AI service returned an error.", e_ai_unreachable: "the AI service did not answer.", e_ai_busy: "the AI quota is used up for now.", e_no_ai_key: "no Gemini key is set.", e_not_a_report: "no blood-test values were found.", e_bad_result: "Every row needs a test name and a number.", e_bad_food: "Give the food a name and 0 to 900 kcal.", e_network: "No connection. Nothing was saved.", e_other: "Something went wrong. Try again.",
+    e_wrong_passcode: "That passcode is not right.", e_too_many_attempts: "Too many attempts. Wait 15 minutes.", e_not_configured: "The server secrets are not set up yet. See the README.", e_signed_out: "You have been signed out.", e_bad_weight: "Weight must be between 0.3 and 20 kg.", e_bad_date: "Check the date.", e_bad_file_type: "Use a PDF, JPEG, PNG or WebP file.", e_file_too_big: "That file is too big.", e_ai_failed: "the AI service returned an error.", e_ai_unreachable: "the AI service did not answer.", e_ai_busy: "the AI quota is used up for now.", e_no_ai_key: "no Gemini key is set.", e_not_a_report: "no blood-test values were found.", e_bad_result: "Every row needs a test name and a number.", e_network: "No connection. Nothing was saved.", e_other: "Something went wrong. Try again.",
     aiFail: "The report is saved, but could not be read: ", typeIn: "Type the values in below, or upload the file again to retry.",
+    shootCat: "Photo of the cat", shootBowl: "Photo of the bowl", startRec: "Talk about today", stopRec: "Stop", recording: "Recording. Say how eating, mood and litter have been. Stops by itself after 2 minutes.", listening: "Writing down what you said…",
+    heard: "Filled in from your recording. Check it, then save.", heardNothing: "No speech was heard. Try again closer to the phone.", micDenied: "The microphone is blocked. Allow it in the browser, or type instead.", micFail: "That recording could not be read. Try again, or type instead.",
+    reading: "Comparing with the reference photo…", readingBowl: "Looking at the bowl…", photoSaved: "Photo saved", photoFail: "Photo saved, but it could not be read: ", noAiToday: "Photo comparison and voice notes need a Gemini key. Photos are still saved, and you can type.",
+    ask_appetite: "Eating, compared with usual", appetite_0: "Almost none", appetite_1: "Less", appetite_2: "Usual", appetite_3: "More", ask_activity: "Energy, compared with usual", activity_0: "Almost none", activity_1: "Quieter", activity_2: "Usual", activity_3: "Livelier",
+    notEating: "If a cat eats almost nothing for a whole day, call a vet the same day.", bowlSays: (x) => `From the bowl photo: ${x}`, left_none: "bowl empty", left_little: "a little left", left_half: "about half left", left_most: "most of it left", left_untouched: "untouched", left_unclear: "cannot tell. Add a photo from before the meal", noBowl: "No bowl found", noCat: "No cat found",
+    note: "What you noticed", noteHint: "Type here, or use the microphone", happened: "Anything else today?", t_vomiting: "Vomiting", t_stool: "Litter box change", t_drinking: "Drinking more",
+    weighFirst: (n) => `Weigh on three days in a row to set the baseline. This is day ${n}.`, weighWeekly: (n) => `Last weighed ${n} days ago. Once a week is enough.`, addWeight: "Add a weight", otherDay: "Record another day",
+    m_weight: "Weight", m_appetite: "Appetite", m_activity: "Energy", collecting: (n, need) => `Building the weight baseline: ${n} of ${need}`, collectingHelp: "Three readings on three days are enough. After that, once a week.",
+    v_none: (m) => `${m}: not enough records yet`, v_noneHelp: "One tap on the days you remember is enough. Skipped days are ignored.", v_stable: (m) => `${m} is steady`, v_up: (m) => `${m} is above the baseline`, v_down_weight: (m, d) => `${m} has been drifting down since about ${d}`, v_down_tap: (m, d) => `${m} has often been below usual since about ${d}`,
+    s_down: (d) => `Raised on ${d}. This is a change from the usual, not a diagnosis. Worth showing the summary below to a vet.`, s_up: "If this is the new normal, move the baseline in Settings.", s_stable: (a, b) => `Usual range ${a} to ${b} kg, fixed from the first three readings.`, s_stableTap: (a, n) => `Below usual on ${a} of the last ${n} recorded days.`,
+    band: "Usual range (fixed)", rolling: "Rolling range (last 4)", showRolling: "Compare with a rolling range", rollingHelp: "The rolling range sinks with the readings, so a slow decline rarely stands out.", lessThan: "Less than usual", usualOrMore: "Usual or more",
+    ph_change: (x) => `Photos suggest a change: ${lowerFirst(x)}`, ph_same: "No lasting change in the photos", ph_wait: "Photos: waiting for something to compare", ph_hits: (x, a, n) => `${x} in ${a} of the last ${n} comparable photos.`, ph_care: "Photos can mislead. Check by hand and against the weight.", ph_sameHelp: (n) => `Based on the last ${n} comparable photos.`, ph_waitHelp: "The first clear photo from each angle becomes the reference. A side view and one from above, in good light, work best.",
+    sign_thinner: "Looks thinner", sign_rougher_coat: "Coat looks rougher", sign_narrower_eyes: "Eyes more closed", sign_more_hunched: "Back more hunched", cmpNone: "Kept as a reference for this angle.", cmpCant: "Too different from the reference photo to compare.", cmpSame: (d) => `No clear difference from ${d}.`, cmpDiff: (d, x) => `Compared with ${d}: ${lowerFirst(x)}.`, refPhoto: "Reference", newPhoto: "Latest", allPhotos: "All photos",
+    refHelp: "A healthy past weight, if you know one. It stays put when the baseline moves.", scale: "How you weigh", scale_pet: "Pet or baby scale", scale_held: "Holding the cat on a bathroom scale, minus yourself", baseStart: "Baseline starts", baseHelp: "Weight and photos from this date on are compared with the start of this period. Move it only after a real change, such as recovery from treatment.", exportHelp: "Everything except photos and original files, as JSON.",
+    privacy: "Photos, recordings and reports go to Google Gemini to be read. On Gemini's free tier Google may use them to improve its products. Recordings are not stored here. Cover your name and address on reports, or use a paid key.",
+    m1: "Made for what people really do", m1t: "Nobody weighs a cat or its food every day. MultiGuard asks for a photo, a spoken note and two taps, on the days you remember. Weight is taken on three days in a row, then once a week. The baseline is frozen, so a slow decline cannot drag its own reference down, and small shortfalls add up until they are unlikely to be chance (a CUSUM chart).",
+    m2t: "With weekly weighing and both rules tuned to 10% false alarms per 6 months, a loss of 0.25% a week was noticed in 100% of simulated cats with the fixed baseline and 31% with a rolling average. At the setting used here, a loss of 0.5% a week is noticed after about 6 weeks, with false alarms in 22% of 6-month periods.", m2c: "Simulated data, 20,000 runs per point, 0.05 kg reading noise.",
+    m3t: "The model compares two photos without being told which is newer, so it cannot lean towards bad news. One difference means little: a sign is shown only when it appears in 3 of the last 5 comparable photos, next to both pictures. Its real error rate has not been measured yet. Voice notes and blood values are filled in for you to check, never saved on their own.", e_bad_level: "Choose one of the options.",
   },
   zh: {
     log: "今天", trends: "趨勢", labs: "血檢", settings: "設定", method: "運作方式", other: "English", signout: "登出",
     demoNote: "這是示範。貓、診所和所有數字都是虛構的，偵測引擎是真的。",
     passcode: "通行碼", signin: "登入", signinHelp: "這本日記是私人的。公開示範不需要通行碼。", openDemo: "看示範",
-    date: "日期", weight: "體重", food: "吃了多少", foodHelp: "沒量的留白；完全沒吃請填 0。", noFoods: "先加入平常吃的食物和包裝上的熱量，就能追蹤攝取量。", addFoods: "加入食物",
-    note: "今天的一句話", noteHint: "早餐吃得比較慢，兩次說要出門", happened: "有什麼事可能造成變化？",
+    date: "日期", weight: "體重", 
+    
     t_cold: "天氣冷", t_food_change: "換食物", t_vet: "看獸醫", t_medication: "換藥或調藥", t_visitor: "訪客或噪音", t_away: "我不在家",
-    photo: "照片", save: "儲存今天", saveDay: "儲存這一天", saved: "已儲存", saving: "儲存中…", reading: "正在描述照片…", photoFail: "日記和照片都已儲存，但照片描述失敗：",
-    kcalNow: (k) => `目前 ${k} kcal`, kcalUnknown: "有食物沒填熱量，無法加總。",
-    m_weight: "體重", m_kcal: "熱量攝取", kg: "kg", kcal: "kcal",
-    collecting: (n, need) => `正在建立基準：${n} / ${need} 筆`, collectingHelp: "基準完成前不會發出提醒。每天記錄最快完成。",
-    v_stable: (m) => `${m}在平常範圍內`, v_soft: (m) => `最近一次${m}明顯偏低`, v_down: (m, d) => `${m}大約從 ${d} 開始持續下降`, v_up: (m) => `${m}高於基準`,
-    s_soft: "一次偏低不等於趨勢。明天再量一次，並記下可能的原因。",
-    s_down: (d) => `${d} 發出提醒。這代表和平常不同，不是診斷。建議把下方的獸醫摘要拿給獸醫看。`,
-    s_up: "比基準期高。如果這是新的常態，可以到設定重設基準。",
-    s_stable: (a, b, u) => `平常範圍 ${a} 到 ${b} ${u}，由基準期固定下來。`,
+    photo: "照片", save: "儲存今天", saveDay: "儲存這一天", saved: "已儲存", saving: "儲存中…", 
+    
+    
+    
+    
+    
+    
+    
+    
     refLoss: (p, r) => `比參考體重 ${r} kg 少 ${p}%`, refGain: (p, r) => `比參考體重 ${r} kg 多 ${p}%`, refSame: (r) => `和參考體重 ${r} kg 相同`,
-    band: "平常範圍（固定）", reading1: "紀錄值", rolling: "滑動 14 天範圍", showRolling: "和滑動 14 天範圍比較", rollingHelp: "滑動範圍會跟著數值一起下沉，所以緩慢下降很難看出異常。",
+    reading1: "紀錄值", 
     cusum: "下降的累積證據", threshold: "提醒線", table: "用表格看", last30: "30 天", last90: "90 天", all: "全部",
-    recentPhotos: "照片與觀察", noPhotos: "還沒有照片。", observed: "照片", fromNote: "來自你的紀錄", remove: "刪除", removeAsk: "再按一次就刪除",
+    remove: "刪除", removeAsk: "再按一次就刪除",
     q_dark: "太暗，僅供參考", q_blurred: "模糊", q_partly_hidden: "有部分被遮住",
     p_curled: "蜷起來", p_loaf: "母雞蹲", p_stretched: "伸展躺著", p_sitting: "坐著", p_standing: "站著", p_hunched: "弓背", p_unclear: "看不清姿勢",
-    n_eating_less: "吃得少", n_eating_more: "吃得多", n_vomiting: "嘔吐", n_stool_change: "排便改變", n_drinking_more: "喝水變多", n_quieter: "比較安靜", n_more_active: "比較活潑", n_medication_change: "用藥改變", n_food_change: "換食物", n_visitor_or_noise: "訪客或噪音",
+    
     vetSummary: "給獸醫的摘要", vetHelp: "英文，只使用你記錄的資料。", copy: "複製", copied: "已複製",
     uploadTitle: "加入血檢報告", uploadHelp: "PDF 或清楚的照片。系統先讀出數值，再由你核對。確認之前不會進入圖表。", upload: "選擇檔案", uploading: "正在讀報告，最多可能要一分鐘…", manual: "改用手動輸入",
     noAi: "還沒設定 Gemini 金鑰，所以不會自動讀取。你仍可上傳檔案並手動輸入數值。",
@@ -69,15 +88,33 @@ const T = {
     analyte: "項目", value: "數值", unit: "單位", low: "參考下限", high: "參考上限",
     w_unit: "無法辨識這個單位，所以不會畫進圖表。", w_implausible: "這個數字差很多，請檢查小數點。", w_range: "參考下限比上限高。", w_flag: "報告上印的偏高／偏低標記和這些數字不一致。",
     draft: "等你核對", review: "核對數值", noReports: "還沒有血檢紀錄。", labTrends: "歷次變化", labHelp: "以 mg/dL 表示的舊報告已換算，不同診所才能比較。陰影是各份報告印的參考範圍。各實驗室有差異，換診所時的小變化不一定是真的。", vsPrev: (p) => `和前一次相比 ${p}`, outside: "超出報告的參考範圍", reports: "報告", edit: "修改", original: "原件", dup: "這份檔案已經在日記裡。", latest: "最近一次",
-    catName: "貓的名字", refWeight: "參考體重", refHelp: "過去健康時的體重。重設基準也不會改變它。", baseStart: "基準開始日", baseHelp: "從這天起的前 14 筆紀錄決定平常範圍。只有真的改變時才移動，例如治療後恢復或換了食物。重設會清掉目前的提醒。",
-    foods: "食物", kcal100: "每 100 g 熱量", add: "加入", hide: "隱藏", show: "顯示", update: "儲存", saveSettings: "儲存設定", exportData: "下載全部資料", exportHelp: "JSON 格式，不含照片和報告原件。",
-    privacy: "照片和報告會送到 Google Gemini 讀取。使用免費額度時，Google 可能拿內容改善產品。請先遮住報告上的姓名和地址，或改用付費金鑰。",
-    m1: "為什麼基準要固定", m1t: "多數追蹤工具拿今天和最近兩週比。貓如果慢慢變瘦，那兩週也會一起下沉，變化很容易被漏掉。MultiGuard 用早期的穩定期固定出平常範圍，再把每次少一點點累加起來，直到不太可能是巧合（CUSUM 管制圖）。",
-    m2: "模擬結果", m2t: "把每種規則都調到 90 天誤報率 10%，體重每週下降 0.5% 時，固定基準在模擬中 100% 能發現，滑動 30 天是 77%，滑動 14 天是 39%。本站採用的門檻，90 天誤報率為 15%。", m2c: "模擬資料，每點 8,000 次，日間相關 0.3。",
-    m3: "AI 做到哪裡為止", m3t: "視覺模型負責抄錄血檢和描述照片，不判斷有沒有問題。血檢數值會檢查單位、小數點和偏高偏低標記，再由人確認。照片描述只供參考，不進入偵測。",
+    catName: "貓的名字", refWeight: "參考體重", 
+    saveSettings: "儲存設定", exportData: "下載全部資料", 
+    
+    
+    m2: "模擬結果", 
+    m3: "AI 做到哪裡為止", 
     m4: "這不是什麼", m4t: "這不是診斷工具，也沒有用真實臨床結果驗證過。圖表平靜不代表貓一定健康。", code: "GitHub 程式碼",
-    e_wrong_passcode: "通行碼不正確。", e_too_many_attempts: "嘗試太多次，請等 15 分鐘。", e_not_configured: "伺服器密鑰還沒設定，請看 README。", e_signed_out: "你已登出。", e_bad_weight: "體重要在 0.3 到 20 kg 之間。", e_bad_meal: "食物要在 0 到 1000 g 之間。", e_bad_date: "請檢查日期。", e_bad_file_type: "請用 PDF、JPEG、PNG 或 WebP。", e_file_too_big: "檔案太大。", e_ai_failed: "AI 服務回傳錯誤。", e_ai_unreachable: "AI 服務沒有回應。", e_ai_busy: "AI 額度暫時用完。", e_no_ai_key: "還沒設定 Gemini 金鑰。", e_not_a_report: "找不到血檢數值。", e_bad_result: "每一列都要有項目名稱和數字。", e_bad_food: "請填食物名稱，熱量要在 0 到 900 kcal。", e_network: "沒有連線，內容尚未儲存。", e_other: "出了點問題，請再試一次。",
+    e_wrong_passcode: "通行碼不正確。", e_too_many_attempts: "嘗試太多次，請等 15 分鐘。", e_not_configured: "伺服器密鑰還沒設定，請看 README。", e_signed_out: "你已登出。", e_bad_weight: "體重要在 0.3 到 20 kg 之間。", e_bad_date: "請檢查日期。", e_bad_file_type: "請用 PDF、JPEG、PNG 或 WebP。", e_file_too_big: "檔案太大。", e_ai_failed: "AI 服務回傳錯誤。", e_ai_unreachable: "AI 服務沒有回應。", e_ai_busy: "AI 額度暫時用完。", e_no_ai_key: "還沒設定 Gemini 金鑰。", e_not_a_report: "找不到血檢數值。", e_bad_result: "每一列都要有項目名稱和數字。", e_network: "沒有連線，內容尚未儲存。", e_other: "出了點問題，請再試一次。",
     aiFail: "報告已存檔，但讀取失敗：", typeIn: "請在下方手動輸入，或重新上傳同一份檔案再試。",
+    shootCat: "拍貓", shootBowl: "拍碗", startRec: "說說今天", stopRec: "停止", recording: "錄音中。說說吃得怎樣、精神如何、有沒有吐或拉肚子。最長 2 分鐘。", listening: "正在把你說的話寫下來…",
+    heard: "已根據錄音填好，請看一下再儲存。", heardNothing: "沒有聽到說話，請靠近手機再試一次。", micDenied: "麥克風被擋住了。請在瀏覽器允許使用，或改用打字。", micFail: "這段錄音讀不出來，請再試一次或改用打字。",
+    reading: "正在和基準照比較…", readingBowl: "正在看碗裡剩多少…", photoSaved: "照片已儲存", photoFail: "照片已儲存，但讀取失敗：", noAiToday: "照片比較和錄音需要 Gemini 金鑰。現在照片仍會存檔，也可以打字。",
+    ask_appetite: "和平常比，吃得怎樣？", appetite_0: "幾乎沒吃", appetite_1: "少一點", appetite_2: "一樣", appetite_3: "多一點", ask_activity: "和平常比，精神如何？", activity_0: "幾乎不動", activity_1: "比較安靜", activity_2: "一樣", activity_3: "比較活潑",
+    notEating: "貓如果一整天幾乎沒吃，請當天聯絡獸醫。", bowlSays: (x) => `從碗的照片看：${x}`, left_none: "吃完了", left_little: "剩一點", left_half: "大約剩一半", left_most: "大部分沒吃", left_untouched: "完全沒動", left_unclear: "看不出來，加一張吃之前的照片會更準", noBowl: "沒看到碗", noCat: "沒看到貓",
+    note: "注意到的事", noteHint: "可以打字，也可以按上面的麥克風用說的", happened: "今天還有什麼狀況？", t_vomiting: "嘔吐", t_stool: "排便或排尿改變", t_drinking: "喝水變多",
+    weighFirst: (n) => `先連續量三天，建立基準。今天是第 ${n} 天。`, weighWeekly: (n) => `上次量是 ${n} 天前。一週一次就夠了。`, addWeight: "加入體重", otherDay: "補記其他日期",
+    m_weight: "體重", m_appetite: "胃口", m_activity: "精神", collecting: (n, need) => `正在建立體重基準：${n} / ${need}`, collectingHelp: "連續三天各量一次就夠，之後一週一次。",
+    v_none: (m) => `${m}：紀錄還不夠多`, v_noneHelp: "想到的那天點一下就好，沒記的日子會略過。", v_stable: (m) => `${m}穩定`, v_up: (m) => `${m}高於基準`, v_down_weight: (m, d) => `${m}大約從 ${d} 開始慢慢下降`, v_down_tap: (m, d) => `${m}大約從 ${d} 開始經常比平常差`,
+    s_down: (d) => `${d} 發出提醒。這代表和平常不同，不是診斷。建議把下方摘要拿給獸醫看。`, s_up: "如果這是新的常態，可以到設定移動基準。", s_stable: (a, b) => `平常範圍 ${a} 到 ${b} kg，由前三次紀錄固定下來。`, s_stableTap: (a, n) => `最近 ${n} 天紀錄中，有 ${a} 天比平常差。`,
+    band: "平常範圍（固定）", rolling: "滑動範圍（最近 4 次）", showRolling: "和滑動範圍比較", rollingHelp: "滑動範圍會跟著數值一起下沉，所以緩慢下降很難看出異常。", lessThan: "比平常差", usualOrMore: "跟平常一樣或更好",
+    ph_change: (x) => `照片看起來有變化：${x}`, ph_same: "照片沒有持續的變化", ph_wait: "照片：還在等可以比較的照片", ph_hits: (x, a, n) => `最近 ${n} 張可比較的照片，有 ${a} 張${x}。`, ph_care: "照片可能誤導，請用手摸摸看，並對照體重。", ph_sameHelp: (n) => `根據最近 ${n} 張可比較的照片。`, ph_waitHelp: "每個角度的第一張清楚照片會當成基準。光線充足時，從側面和正上方拍最好比較。",
+    sign_thinner: "看起來變瘦", sign_rougher_coat: "毛看起來比較亂", sign_narrower_eyes: "眼睛比較瞇", sign_more_hunched: "背比較弓", cmpNone: "這個角度的基準照。", cmpCant: "和基準照的角度或光線差太多，無法比較。", cmpSame: (d) => `和 ${d} 相比沒有明顯差別。`, cmpDiff: (d, x) => `和 ${d} 相比：${x}。`, refPhoto: "基準照", newPhoto: "最近一張", allPhotos: "所有照片",
+    refHelp: "過去健康時的體重，知道的話再填。移動基準不會改變它。", scale: "怎麼量體重", scale_pet: "寵物秤或嬰兒秤", scale_held: "抱著貓站上體重計，再減掉自己", baseStart: "基準開始日", baseHelp: "從這天起的體重和照片，會和這段期間一開始的樣子比較。只有真的改變時才移動，例如治療後恢復。", exportHelp: "JSON 格式，不含照片和報告原件。",
+    privacy: "照片、錄音和報告會送到 Google Gemini 讀取。使用免費額度時，Google 可能拿內容改善產品。本站不保存錄音。請先遮住報告上的姓名和地址，或改用付費金鑰。",
+    m1: "配合真實的生活", m1t: "沒有人會天天替貓量體重、秤食物。MultiGuard 只要一張照片、說幾句話、點兩下，想到的那天再記就好。體重先連續量三天，之後一週一次。基準是固定的，緩慢下降不會把標準一起拉低；每次少一點點會累加，直到不太可能是巧合（CUSUM 管制圖）。",
+    m2t: "每週量一次體重，兩種規則都調到半年誤報率 10%，體重每週下降 0.25% 時，固定基準在模擬中 100% 能發現，滑動平均只有 31%。以本站的門檻，每週下降 0.5% 約 6 週後會發現，半年內出現誤報的機率是 22%。", m2c: "模擬資料，每點 20,000 次，量測誤差 0.05 kg。",
+    m3t: "模型比較兩張照片時，不會被告知哪張比較新，所以不會偏向「變差了」。單次差異意義不大，最近 5 張可比較的照片裡出現 3 次才會顯示，並把兩張照片並排給你看。它真正的錯誤率還沒量過。錄音和血檢數值只是先幫你填好，由你核對後才儲存。", e_bad_level: "請選其中一個選項。",
   },
 };
 export default T;

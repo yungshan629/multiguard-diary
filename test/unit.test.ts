@@ -1,3 +1,4 @@
+import { readFace } from "../src/gemini.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -103,4 +104,20 @@ test("face scores: hidden parts, the published cut-off, and the three levels", (
   assert.equal(faceLevel(two, Array(5).fill(calm)), "watch"); assert.equal(faceLevel(two, Array(5).fill(two)), "low");
   const [fixed, body] = markFaces([{ kind: "face", observation: { face: calm }, owner_face: f(2, 2, 1, 0, 0) }, { kind: "cat", observation: {}, owner_face: null }]);
   assert.deepEqual([fixed.face!.sum, fixed.level, body.face], [5, "high", null]); // a correction replaces the model's score
+});
+test("another AI is used first when set up, and Gemini takes over when it fails", async () => {
+  const real = globalThis.fetch, calls: { url: string; body: any }[] = [], seen = { face_visible: true, image_quality: "good", doing: "awake", ears: "1", eyes: "0", muzzle: "0", whiskers: "0", head: "0", description: "x" };
+  let broken = false;
+  globalThis.fetch = (async (url: any, init: any) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    if (String(url).includes("/chat/completions")) return broken ? new Response("busy", { status: 503 }) : Response.json({ choices: [{ message: { content: JSON.stringify(seen) } }] });
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ ...seen, ears: "2" }) }] } }] });
+  }) as typeof fetch;
+  try {
+    const photo = { mime: "image/jpeg", bytes: new Uint8Array([255, 216]).buffer }, env = { GEMINI_API_KEY: "g", GEMINI_MODEL: "m1", OTHER_AI_KEY: "k", OTHER_AI_MODEL: "x/y" } as any;
+    assert.equal((await readFace(env, photo, "zh")).face!.sum, 1);
+    assert.equal(calls.length, 1); assert.equal(calls[0].body.model, "x/y"); assert.equal(calls[0].body.response_format.json_schema.schema.additionalProperties, false);
+    broken = true; assert.equal((await readFace(env, photo, "zh")).face!.sum, 2); assert.equal(calls.length, 3);
+    calls.length = 0; await readFace({ ...env, OTHER_AI_KEY: undefined }, photo, "zh"); assert.ok(calls.every((c) => !c.url.includes("/chat/")));
+  } finally { globalThis.fetch = real; }
 });

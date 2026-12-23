@@ -32,7 +32,7 @@ async function state(env: Env) {
   const by: Record<string, any[]> = {};
   for (const r of results.results) (by[r.report_id] ??= []).push(r.value_si === null ? { ...r, ...siOf(r) } : r); // units learned since it was saved
   return {
-    demo: false, today: localDate(env.TIMEZONE), settings: s, logs: l, ai: Boolean(env.GEMINI_API_KEY),
+    demo: false, today: localDate(env.TIMEZONE), settings: s, logs: l, ai: Boolean(env.GEMINI_API_KEY || (env.OTHER_AI_KEY && env.OTHER_AI_MODEL)),
     photos: markFaces(photos.results.map((p) => ({ ...p, url: `/api/files/photo/${p.id}`, observation: p.observation && JSON.parse(p.observation), comparison: p.comparison && JSON.parse(p.comparison), owner_face: p.owner_face && JSON.parse(p.owner_face) }))),
     photo_signs: photoSigns(photos.results.filter((p) => p.comparison && p.date >= (s.baseline_weight ?? "")).reverse().map((p) => JSON.parse(p.comparison) as Comparison)),
     reports: reports.results.map(({ raw_extraction, ...r }) => ({ ...r, has_file: Boolean(r.has_file),

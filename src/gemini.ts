@@ -73,22 +73,44 @@ function base64(bytes: ArrayBuffer) {
   return s;
 }
 
+/** Some providers insist that every object in a schema is closed. */
+const closed = (s: any): any => Array.isArray(s) ? s.map(closed) : s && typeof s === "object" ? { ...Object.fromEntries(Object.entries(s).map(([k, v]) => [k, closed(v)])), ...(s.type === "object" ? { additionalProperties: false } : {}) } : s;
+/**
+ * Optional second provider for photos and text, through any OpenAI-style API (OpenRouter by default). Used first when
+ * OTHER_AI_KEY and OTHER_AI_MODEL are set. Returns null when it is not set up, cannot take the file, or fails; Gemini then takes over.
+ */
+async function askOther(env: Env, prompt: string, schema: object, files: Media[]): Promise<any> {
+  if (!env.OTHER_AI_KEY || !env.OTHER_AI_MODEL || !files.every((f) => f.mime.startsWith("image/")) || schema === LAB_SCHEMA) return null;
+  try {
+    const r = await fetch(`${env.OTHER_AI_BASE || "https://openrouter.ai/api/v1"}/chat/completions`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${env.OTHER_AI_KEY}` }, signal: AbortSignal.timeout(25_000),
+      body: JSON.stringify({ model: env.OTHER_AI_MODEL, max_tokens: 4000, response_format: { type: "json_schema", json_schema: { name: "answer", strict: true, schema: closed(schema) } },
+        messages: [{ role: "user", content: [{ type: "text", text: prompt }, ...files.map((f) => ({ type: "image_url", image_url: { url: `data:${f.mime};base64,${base64(f.bytes)}` } }))] }] }),
+    });
+    if (!r.ok) { console.error("other ai", r.status, (await r.text()).slice(0, 500)); return null; }
+    const out = JSON.parse((await r.json<any>()).choices?.[0]?.message?.content ?? "");
+    return out && typeof out === "object" ? out : null;
+  } catch (e) { console.error("other ai", String(e).slice(0, 200)); return null; }
+}
+
 async function generate(env: Env, prompt: string, schema: object, files: Media[], preferBackup = false): Promise<any> {
+  const other = await askOther(env, prompt, schema, files);
+  if (other) return other;
   if (!env.GEMINI_API_KEY) throw new HttpError(503, "no_ai_key");
   const rest = JSON.stringify({ generationConfig: { responseFormat: { text: { mimeType: "APPLICATION_JSON", schema } } } }).slice(1);
   // Base64 needs no JSON escaping, so it is spliced in rather than run through JSON.stringify.
   const body = `{"contents":[{"parts":[{"text":${JSON.stringify(prompt)}}${files.map((f) => `,{"inlineData":{"mimeType":"${f.mime}","data":"${base64(f.bytes)}"}}`).join("")}]}],${rest}`;
-  // Overload (503) is common and usually short: try again, then switch model.
   const backup = env.GEMINI_BACKUP_MODEL || env.GEMINI_MODEL, [a, b] = preferBackup ? [backup, env.GEMINI_MODEL] : [env.GEMINI_MODEL, backup];
   let res: Response | null = null, last = "ai_unreachable";
-  // The free daily quota of the full models is small. Photos and voice may fall back to a lighter model; blood tests may not.
-  const lite = schema === LAB_SCHEMA || schema === VET_SCHEMA ? "" : env.GEMINI_LITE_MODEL ?? "";
-  const plan: [string, number][] = [[a, 0], [a, 1500], [b, 1000], ...(lite ? [[lite, 500], [lite, 4000]] : [[b, 4000]]) as [string, number][]];
+  // An overloaded model (503) rarely recovers within seconds, so photos and voice move straight on to the next one, ending with a lighter model.
+  // Blood tests keep to the full models and wait for them, because a wrong number there matters more than speed.
+  const blood = schema === LAB_SCHEMA || schema === VET_SCHEMA, lite = blood ? "" : env.GEMINI_LITE_MODEL ?? "";
+  const plan: [string, number][] = lite ? [[a, 0], [b, 0], [lite, 0], [lite, 3000]] : [[a, 0], [a, 1500], [b, 1000], [b, 4000]];
   for (const [model, wait] of plan) {
     if (wait) await new Promise((ok) => setTimeout(ok, wait));
     try {
       const r = await fetch(`${env.GEMINI_BASE ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${model}:generateContent`, {
-        method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body, signal: AbortSignal.timeout(50_000),
+        method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body, signal: AbortSignal.timeout(lite ? 25_000 : 50_000),
       });
       if (r.ok) { res = r; break; }
       console.error("gemini", model, r.status, (await r.text()).slice(0, 500));

@@ -24,7 +24,9 @@ test("mg/dL and SI results become comparable", () => {
   const bun = lab({ name: "BUN", value: 28, unit: "mg/dl", ref_low: 16, ref_high: 36 })!;
   assert.equal(bun.value_si, 9.996); assert.equal(bun.ref_high_si, 12.852);
   assert.equal(lab({ name: "PCV", value: 35, unit: "%" })!.value_si, 0.35);
-  assert.equal(normUnit("× 10⁹ / L"), "x10^9/l");
+  for (const u of ["× 10⁹ / L", "x109/L", "x10^9/L", "x10e9/L"]) assert.equal(normUnit(u), "x10^9/l");
+  assert.equal(normUnit("x1012/L"), "x10^12/l"); assert.equal(normUnit("10*3/uL"), "10^3/ul");
+  assert.equal(lab({ name: "RBC", value: 9.1, unit: "x1012/L" })!.value_si, 9.1); assert.equal(lab({ name: "WBC", value: 7.2, unit: "x109/L" })!.value_si, 7.2);
 });
 test("misread values are flagged, not silently accepted", () => {
   assert.deepEqual(lab({ code: "K", name: "K", value: 41, unit: "mmol/L" })!.warnings, ["implausible"]);

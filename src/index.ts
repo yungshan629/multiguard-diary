@@ -30,7 +30,7 @@ async function state(env: Env) {
     env.DB.prepare("SELECT * FROM lab_results ORDER BY report_id, position").all<any>(),
   ]);
   const by: Record<string, any[]> = {};
-  for (const r of results.results) (by[r.report_id] ??= []).push(r);
+  for (const r of results.results) (by[r.report_id] ??= []).push(r.value_si === null ? { ...r, ...siOf(r) } : r); // units learned since it was saved
   return {
     demo: false, today: localDate(env.TIMEZONE), settings: s, logs: l, ai: Boolean(env.GEMINI_API_KEY),
     photos: photos.results.map((p) => ({ ...p, url: `/api/files/photo/${p.id}`, observation: p.observation && JSON.parse(p.observation), comparison: p.comparison && JSON.parse(p.comparison) })),
@@ -41,11 +41,12 @@ async function state(env: Env) {
     analysis: analyseLogs(l, s),
   };
 }
+const siOf = (r: any) => { const c = cleanLab(r); return c && { code: c.code, value_si: c.value_si, unit_si: c.unit_si, ref_low_si: c.ref_low_si, ref_high_si: c.ref_high_si }; };
 const readingInfo = (raw: string | null) => { const o = raw ? JSON.parse(raw) : null; return { auto: o?.auto_saved === true, unverified: o?.unverified === true, missed: o?.missed ?? [] }; };
 const cleanRows = (raw: any): LabRow[] => (Array.isArray(raw?.results) ? raw.results : []).slice(0, 80).map(cleanLab).filter((x: LabRow | null) => x !== null);
 const draftRows = (raw: string | null): LabRow[] => {
   const o = raw ? JSON.parse(raw) : null;
-  return cleanRows(o).map((r, i) => ({ ...r, warnings: o.doubts?.[i] ?? r.warnings }));
+  return cleanRows(o).map((r, i) => ({ ...r, warnings: (o.doubts?.[i] ?? r.warnings).filter((w: string) => w !== "unit" || r.warnings.includes("unit")) }));
 };
 
 /** Updates only the fields that were sent, so a single tap never overwrites the rest of the day. */

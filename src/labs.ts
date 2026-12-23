@@ -38,7 +38,9 @@ export const CODES = [...Object.keys(ANALYTES), "OTHER"];
 
 export const normUnit = (u: string) => u.trim().toLowerCase()
   .replace(/[µμ]/g, "u").replace(/\s+/g, "").replace(/×/g, "x").replace(/\*/g, "x")
-  .replace(/⁹/g, "^9").replace(/³/g, "^3").replace(/⁶/g, "^6").replace(/¹²/g, "^12").replace(/^mcg/, "ug");
+  .replace(/⁹/g, "^9").replace(/³/g, "^3").replace(/⁶/g, "^6").replace(/¹²/g, "^12").replace(/^mcg/, "ug")
+  // Superscripts are often lost or written another way: x109/L, x1012/L, 10e9/L.
+  .replace(/^(x?)10(?:e|\^|x)?(12|9|6|3)(?=\/)/, "$110^$2");
 
 export function toCode(code: string, name: string): string {
   if (ANALYTES[code]) return code;

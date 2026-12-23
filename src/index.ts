@@ -1,7 +1,7 @@
 import { type Env, HttpError } from "./env.ts";
 import { login, logout, signedIn } from "./auth.ts";
 import { cleanLab, doubts, type LabRow } from "./labs.ts";
-import { comparePhotos, describeCat, hearNote, hearVet, readBowl, readFace, readReport, readVetComments, readVetNote, TAGS, type Media } from "./gemini.ts";
+import { comparePhotos, describeCat, hearNote, hearVet, readFace, readReport, readVetComments, readVetNote, TAGS, type Media } from "./gemini.ts";
 import { faceScore, markFaces, photoSigns, type Comparison } from "./detector.ts";
 import { addDays, analyseLogs, localDate, type Log } from "./state.ts";
 import { demoState } from "./demo.ts";
@@ -103,7 +103,7 @@ const load = async (env: Env, p: { file_key: string; mime: string }): Promise<Me
 };
 
 async function addPhoto(req: Request, env: Env, url: URL) {
-  const date = url.searchParams.get("date"), lang = url.searchParams.get("lang") ?? "zh", asked = url.searchParams.get("kind") ?? "", kind = ["bowl", "face", "album"].includes(asked) ? asked : "cat";
+  const date = url.searchParams.get("date"), lang = url.searchParams.get("lang") ?? "zh", asked = url.searchParams.get("kind") ?? "", kind = ["face", "album"].includes(asked) ? asked : "cat";
   if (!isDate(date) || date > addDays(localDate(env.TIMEZONE), 1)) throw new HttpError(400, "bad_date");
   const file = await upload(req, 6, "image"), id = crypto.randomUUID(), file_key = `photos/${id}.${EXT[file.mime]}`;
   await putFile(env, file_key, file.mime, file.bytes);
@@ -113,11 +113,11 @@ async function addPhoto(req: Request, env: Env, url: URL) {
   return readPhoto(env, { id, date: date as string, kind }, file, lang);
 }
 
-/** The photo wall: every picture of the cat, newest first, a page at a time. Bowls are left out. */
+/** The photo wall: every picture of the cat, newest first, a page at a time. */
 async function album(env: Env, offset: number) {
   const [page, total] = await env.DB.batch<any>([
-    env.DB.prepare("SELECT id, date, kind, json_extract(observation, '$.description') AS description FROM photos WHERE kind <> 'bowl' ORDER BY date DESC, created_at DESC, id LIMIT 60 OFFSET ?").bind(offset),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM photos WHERE kind <> 'bowl'")]);
+    env.DB.prepare("SELECT id, date, kind, json_extract(observation, '$.description') AS description FROM photos ORDER BY date DESC, created_at DESC, id LIMIT 60 OFFSET ?").bind(offset),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM photos")]);
   return { photos: page.results.map((p: any) => ({ ...p, url: `/api/files/photo/${p.id}`, thumb: `/api/files/thumb/${p.id}` })), total: total.results[0].n };
 }
 const thumbKey = (id: string) => `thumbs/${id}.jpg`;
@@ -133,11 +133,7 @@ async function rereadPhoto(env: Env, id: string, lang: string) {
 async function readPhoto(env: Env, { id, date, kind }: { id: string; date: string; kind: string }, file: Media, lang: string) {
   let observation: any = null, comparison: Comparison | null = null, error: string | null = null;
   try {
-    if (kind === "bowl") {
-      const { results } = await env.DB.prepare("SELECT file_key, mime FROM photos WHERE date = ? AND kind = 'bowl' AND id <> ? ORDER BY created_at DESC LIMIT 2").bind(date, id).all<{ file_key: string; mime: string }>();
-      const earlier = (await Promise.all(results.reverse().map((p) => load(env, p)))).filter((p) => p !== null);
-      observation = await readBowl(env, [...earlier, file], lang);
-    } else if (kind === "face") {
+    if (kind === "face") {
       observation = await readFace(env, file, lang);
     } else {
       observation = await describeCat(env, file, lang);

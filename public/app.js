@@ -38,10 +38,10 @@ async function shrink(file, max, q) {
   return new Promise((ok) => c.toBlob(ok, "image/jpeg", q));
 }
 
-/** Stores a photo and its small copy. Bowls stay small; pictures of the cat are kept large enough to look at. */
+/** Stores a photo and its small copy. */
 async function storePhoto(file, kind, date) {
-  const r = await api("POST", `photos?date=${date}&kind=${kind}&lang=${lang}`, await shrink(file, kind === "bowl" ? 1280 : 2048, 0.85), "image/jpeg");
-  if (kind !== "bowl") await shrink(file, 400, 0.75).then((s) => api("PUT", "thumbs/" + r.id, s, "image/jpeg")).catch(() => {}); // the wall falls back to the large one
+  const r = await api("POST", `photos?date=${date}&kind=${kind}&lang=${lang}`, await shrink(file, 2048, 0.85), "image/jpeg");
+  await shrink(file, 400, 0.75).then((s) => api("PUT", "thumbs/" + r.id, s, "image/jpeg")).catch(() => {}); // the wall falls back to the large one
   album = null; return r;
 }
 /** The day a picture was taken: from its EXIF data if it has any, otherwise the file's date. */
@@ -63,7 +63,7 @@ async function takenOn(file) {
 let album = null, albumBusy = ""; // { photos, total } once loaded
 async function loadAlbum() {
   try {
-    if (S.demo) { const photos = S.photos.filter((p) => p.kind !== "bowl").map((p) => ({ ...p, thumb: p.url, description: p.observation?.description })); album = { photos, total: photos.length }; }
+    if (S.demo) { const photos = S.photos.map((p) => ({ ...p, thumb: p.url, description: p.observation?.description })); album = { photos, total: photos.length }; }
     else { const more = await api("GET", "album?offset=" + (album?.photos.length ?? 0)); album = { photos: [...(album?.photos ?? []), ...more.photos], total: more.total }; }
   } catch (x) { album ??= { photos: [], total: 0 }; toast(err(x.message), 6000); }
   if (tab === "album") keepPlace();
@@ -124,7 +124,7 @@ function faceView() {
 
 /* ---------- today ---------- */
 const icon = (d) => s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d }));
-const CAM = "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7", MIC = "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 11a7 7 0 0 0 14 0M12 18v3", BOWL = "M3 11h18l-3 8H6zM8 7c0-2 2-1 2-3M13 7c0-2 2-1 2-3", STOP = "M7 7h10v10H7z";
+const CAM = "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7", MIC = "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 11a7 7 0 0 0 14 0M12 18v3", STOP = "M7 7h10v10H7z";
 const joinText = (a, b) => (a && b ? a + (lang === "zh" ? "\n" : "\n") + b : a || b);
 const newDraft = () => { const L = S.logs.find((l) => l.date === logDate); return { date: logDate, appetite: L?.appetite ?? null, activity: L?.activity ?? null, note: L?.note ?? "", tags: new Set(L?.tags ?? []), weight: L?.weight_kg ?? "", heard: false }; };
 /** Three days in a row to set the baseline, then once a week. */
@@ -133,7 +133,7 @@ function weightDue() {
   if (w.n < 3) return t.weighFirst(w.n + 1); const gap = Math.round((Date.parse(logDate) - Date.parse(last)) / 864e5); return gap >= 7 ? t.weighWeekly(gap) : null;
 }
 async function sendPhoto(file, kind) {
-  if (!file) return; busy = kind === "bowl" ? t.readingBowl : kind === "face" ? t.readingFace : t.reading; render();
+  if (!file) return; busy = kind === "face" ? t.readingFace : t.reading; render();
   try { const r = await storePhoto(file, kind, logDate); await load(); toast(r.error ? t.photoFail + err(r.error) : t.photoSaved, 5000); } catch (x) { toast(err(x.message), 6000); }
   busy = ""; render();
 }
@@ -166,18 +166,17 @@ function choice(k, levels, cls) {
 }
 function logView() {
   if (draft?.date !== logDate) draft = newDraft();
-  const due = weightDue(), today = S.photos.filter((p) => p.date === logDate), bowl = today.find((p) => p.kind === "bowl" && p.observation?.food_visible);
+  const due = weightDue(), today = S.photos.filter((p) => p.date === logDate);
   const file = (kind, text, d, cls) => h("label", { className: cls }, icon(d), text, h("input", { type: "file", accept: "image/*", disabled: !!busy || !!rec, onchange: (e) => sendPhoto(e.target.files[0], kind) }));
   const weightBox = h("div", {}, h("label", { htmlFor: "w" }, t.weight), due && h("p", { className: "muted" }, due), h("div", { className: "unit" }, h("input", { id: "w", type: "number", inputMode: "decimal", step: "0.01", min: "0.3", max: "20", value: draft.weight, oninput: (e) => (draft.weight = e.target.value) }), h("span", {}, "kg")));
   return [
     h("section", { className: "panel" },
-      h("div", { className: "capture" }, file("face", t.shootFace, FACE_ICON, ""), h("button", { type: "button", className: rec ? "rec" : "", disabled: !!busy, onclick: record }, icon(rec ? STOP : MIC), rec ? t.stopRec : t.startRec), file("cat", t.shootCat, CAM, "quiet"), file("bowl", t.shootBowl, BOWL, "quiet")),
+      h("div", { className: "capture" }, file("face", t.shootFace, FACE_ICON, ""), h("button", { type: "button", className: rec ? "rec" : "", disabled: !!busy, onclick: record }, icon(rec ? STOP : MIC), rec ? t.stopRec : t.startRec), file("cat", t.shootCat, CAM, "quiet")),
       !today.some((p) => p.kind === "face") && h("p", { className: "muted" }, t.faceTip),
       rec && h("p", { className: "busy", role: "status" }, t.recording), busy && h("p", { className: "busy", role: "status" }, busy), !S.ai && h("p", { className: "muted" }, t.noAiToday),
       today.map(photoRow)),
     h("form", { className: "panel", onsubmit: act(async (b) => { b.textContent = t.saving; await api("PUT", "logs/" + logDate, { appetite: draft.appetite, activity: draft.activity, note: draft.note, tags: [...draft.tags], weight_kg: draft.weight }); draft = null; }) },
       draft.heard && h("div", { className: "state" }, h("span", {}, t.heard)),
-      bowl && h("p", { className: "muted" }, t.bowlSays(t["left_" + bowl.observation.left])),
       choice("appetite", [0, 1, 2, 3], ""), draft.appetite === 0 && h("div", { className: "state soft_check" }, h("b", { "aria-hidden": "true" }, "!"), h("span", {}, t.notEating)),
       choice("activity", [0, 1, 2, 3], ""),
       h("div", {}, h("label", { htmlFor: "n" }, t.note), h("textarea", { id: "n", maxLength: 1000, placeholder: t.noteHint, value: draft.note, oninput: (e) => (draft.note = e.target.value) })),
@@ -225,10 +224,10 @@ function photoRow(p) {
   if (p.kind === "face") return h("div", { className: "photo" + (faceDraft?.id === p.id ? " scoring" : "") }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: t.facePhoto, loading: "lazy" })),
     h("div", {}, h("b", {}, `${fmtFull(p.date)}${sep()}${t.facePhoto}`), p.error && h("p", { className: "muted" }, err(p.error)), readAgain(p), faceResult(p), !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => { album = null; return api("DELETE", "photos/" + p.id); }) }, t.remove)));
   const o = p.observation, c = p.comparison, changed = c?.comparable ? Object.entries(c.signs).filter(([, v]) => v === "now").map(([k]) => t["sign_" + k]) : [];
-  const head = !o ? null : p.kind === "bowl" ? (o.food_visible ? t["left_" + o.left] : t.noBowl) : o.cat_visible ? [t["p_" + o.posture], o.image_quality !== "good" && t["q_" + o.image_quality]].filter(Boolean).join(sep()) : t.noCat;
   return h("div", { className: "photo" }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: o?.description || t.photo, loading: "lazy" })),
-    h("div", {}, h("b", {}, fmtFull(p.date)), head && h("p", {}, head), o?.description && h("p", { className: "muted" }, o.description),
-      p.kind !== "bowl" && o?.cat_visible && h("p", {}, !c ? t.cmpNone : !c.comparable ? t.cmpCant : changed.length ? t.cmpDiff(fmtFull(c.ref_date), changed.join(lang === "zh" ? "、" : ", ")) : t.cmpSame(fmtFull(c.ref_date))),
+    h("div", {}, h("b", {}, `${fmtFull(p.date)}${sep()}${t.lifePhoto}`), o?.description && h("p", { className: "muted" }, o.description),
+      // Everyday pictures are for keeping. Say something about change only when there is something to say.
+      changed.length > 0 && h("p", {}, t.cmpDiff(fmtFull(c.ref_date), changed.join(lang === "zh" ? "、" : ", "))),
       changed.length > 0 && h("p", { className: "muted" }, c.evidence), p.error && h("p", { className: "muted" }, err(p.error)), readAgain(p),
       !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => { album = null; return api("DELETE", "photos/" + p.id); }) }, t.remove)));
 }

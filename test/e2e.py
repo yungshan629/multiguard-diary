@@ -32,7 +32,6 @@ class Stub(BaseHTTPRequestHandler):
             else: o = base
         elif "transcript" in p: o = VOICE if "appetite" in p else {"transcript": "醫生說腎指數高一點"}
         elif "muzzle" in p: o = dict(face_visible=mode["face"] != "asleep", image_quality="good", doing="sleeping" if mode["face"] == "asleep" else "awake", ears="1", eyes="1", muzzle="1" if mode["face"] == "sore" else "0", whiskers="0", head="cannot_see", description="眼睛半閉。")
-        elif "left" in p: o = dict(food_visible=True, left="half" if len(imgs) > 1 else "unclear", description="碗裡還有食物。")
         elif "thinner" in p:
             new = "A" if imgs[0] == mode["new"] else "B"; mode["order"].add(new)
             o = dict(comparable=True, thinner=new, rougher_coat="neither", narrower_eyes="cannot_tell", more_hunched="neither", evidence=f"[{new}] 的腰線比較窄。")
@@ -83,7 +82,6 @@ try:
         for i, ago in enumerate(range(30, 2, -3)): last = up(ago, i + 1)
         ok(last["comparison"]["ref_id"] == first["id"] and last["comparison"]["signs"]["thinner"] == "now" and last["comparison"]["evidence"].startswith("這張"), "compared with the fixed reference, sides mapped back")
         ok(mode["order"] == {"A", "B"}, "photo order is shuffled"); ok(api("GET", "/api/state").json()["photo_signs"][0]["flagged"], "repeated change is reported")
-        up(0, 20, "bowl"); ok(up(0, 21, "bowl")["observation"]["left"] == "half" and len(seen[-1]["contents"][0]["parts"]) == 3, "bowl read against the earlier photo")
         jpg = jpeg(5); jpg = jpg[:2] + b"\xff\xe1\x00\x10Exif\x00\x00GPSTEST!" + jpg[2:]
         pg.reload(); pg.wait_for_selector(".capture"); pg.locator(".capture input").nth(1).set_input_files({"name": "a.jpg", "mimeType": "image/jpeg", "buffer": jpg}); pg.locator("#toast", has_text="照片已儲存").wait_for(); shot("app-after-photo")
         ph = api("GET", "/api/state").json()["photos"][0]; body = api("GET", ph["url"]).body(); ok(b"GPSTEST" not in body and len(body) > 500, "location data removed before upload")
@@ -104,7 +102,7 @@ try:
         ex = b"Exif\0\0MM\0*\0\0\0\x08" + struct.pack(">HHHLLL", 1, 0x8769, 4, 1, 26, 0) + struct.pack(">HHHLLL", 1, 0x9003, 2, 20, 44, 0) + b"2019:05:04 10:00:00\0"
         old_jpg = jpeg(6); old_jpg = old_jpg[:2] + b"\xff\xe1" + struct.pack(">H", len(ex) + 2) + ex + old_jpg[2:]
         kept = set(mode["models"]); mode["models"].clear(); n0 = api("GET", "/api/album").json()["total"]; pg.click("nav button:nth-child(4)"); pg.wait_for_selector(".wall img"); pg.set_input_files("#af", [{"name": f"{i}.jpg", "mimeType": "image/jpeg", "buffer": b} for i, b in enumerate([old_jpg, jpeg(7)])]); pg.locator("#toast", has_text="加入了 2 張").wait_for(); pg.locator("h3", has_text="2019年5月").wait_for(); shot("app-album")
-        al = api("GET", "/api/album").json(); ok(al["total"] == n0 + 2 and al["photos"][-1]["date"] == "2019-05-04" and not mode["models"], "old photo filed by its own date, not sent to the AI"); mode["models"] |= kept; ok(all(p["kind"] != "bowl" for p in al["photos"]) and not any(p["kind"] == "album" for p in api("GET", "/api/state").json()["photos"]), "wall and analysis stay apart")
+        al = api("GET", "/api/album").json(); ok(al["total"] == n0 + 2 and al["photos"][-1]["date"] == "2019-05-04" and not mode["models"], "old photo filed by its own date, not sent to the AI"); mode["models"] |= kept; ok(not any(p["kind"] == "album" for p in api("GET", "/api/state").json()["photos"]), "wall and analysis stay apart")
         th = api("GET", al["photos"][-1]["thumb"]); ok(th.ok and b"Exif" not in api("GET", al["photos"][-1]["url"]).body(), "small copy served, EXIF dropped"); ok(ctx.browser.new_context().request.get(BASE + al["photos"][-1]["thumb"]).status == 401, "photos need sign-in")
         pg.locator(".wall button").last.click(); pg.wait_for_selector("dialog[open] img"); shot("app-album-open", False); pg.locator("dialog button", has_text="刪除").click(); pg.locator("dialog .danger").click(); pg.locator("dialog").wait_for(state="detached"); ok(api("GET", al["photos"][-1]["thumb"]).status == 404 and api("GET", "/api/album").json()["total"] == n0 + 1, "deleting removes both copies")
         pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.set_input_files("#rf", {"name": "r.pdf", "mimeType": "application/pdf", "buffer": data}); pg.wait_for_selector(".result"); shot("app-review")

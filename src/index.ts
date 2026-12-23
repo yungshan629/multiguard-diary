@@ -1,7 +1,7 @@
 import { type Env, HttpError } from "./env.ts";
 import { login, logout, signedIn } from "./auth.ts";
 import { cleanLab, doubts, type LabRow } from "./labs.ts";
-import { comparePhotos, describeCat, hearNote, hearVet, readFace, readReport, readVetComments, readVetNote, TAGS, type Media } from "./gemini.ts";
+import { comparePhotos, describeCat, hearNote, hearVet, readFace, readLook, readReport, readVetComments, readVetNote, TAGS, type Media } from "./gemini.ts";
 import { faceScore, markFaces, photoSigns, type Comparison } from "./detector.ts";
 import { addDays, analyseLogs, localDate, type Log } from "./state.ts";
 import { demoState } from "./demo.ts";
@@ -23,17 +23,18 @@ async function settings(env: Env): Promise<Record<string, string>> {
 }
 
 async function state(env: Env) {
-  const [l, s, photos, reports, results, voice] = await Promise.all([
+  const [l, { look, ...s }, photos, reports, results, voice, wall] = await Promise.all([
     logs(env), settings(env),
     env.DB.prepare("SELECT id, date, kind, observation, comparison, owner_face, error FROM photos WHERE kind <> 'album' ORDER BY date DESC, created_at DESC LIMIT 120").all<any>(),
     env.DB.prepare("SELECT id, status, report_date, clinic, error, raw_extraction, vet_info, vet_note, vet_note_info, file_key IS NOT NULL AS has_file FROM lab_reports ORDER BY report_date DESC, created_at DESC").all<any>(),
     env.DB.prepare("SELECT * FROM lab_results ORDER BY report_id, position").all<any>(),
     env.DB.prepare("SELECT id, date, heard, error, created_at FROM voice_notes ORDER BY created_at").all<any>(),
+    album(env, 0, 24),
   ]);
   const by: Record<string, any[]> = {};
   for (const r of results.results) (by[r.report_id] ??= []).push(r.value_si === null ? { ...r, ...siOf(r) } : r); // units learned since it was saved
   return {
-    demo: false, today: localDate(env.TIMEZONE), settings: s, logs: l, ai: Boolean(env.GEMINI_API_KEY || (env.OTHER_AI_KEY && env.OTHER_AI_MODEL)),
+    demo: false, today: localDate(env.TIMEZONE), settings: s, look: look ? JSON.parse(look) : null, wall: wall.photos, logs: l, ai: Boolean(env.GEMINI_API_KEY || (env.OTHER_AI_KEY && env.OTHER_AI_MODEL)),
     photos: markFaces(photos.results.map((p) => ({ ...p, url: `/api/files/photo/${p.id}`, observation: p.observation && JSON.parse(p.observation), comparison: p.comparison && JSON.parse(p.comparison), owner_face: p.owner_face && JSON.parse(p.owner_face) }))),
     photo_signs: photoSigns(photos.results.filter((p) => p.comparison && p.date >= (s.baseline_weight ?? "")).reverse().map((p) => JSON.parse(p.comparison) as Comparison)),
     reports: reports.results.map(({ raw_extraction, ...r }) => ({ ...r, has_file: Boolean(r.has_file),
@@ -115,11 +116,28 @@ async function addPhoto(req: Request, env: Env, url: URL) {
 }
 
 /** The photo wall: every picture of the cat, newest first, a page at a time. */
-async function album(env: Env, offset: number) {
+async function album(env: Env, offset: number, size = 60) {
   const [page, total] = await env.DB.batch<any>([
-    env.DB.prepare("SELECT id, date, kind, json_extract(observation, '$.description') AS description FROM photos ORDER BY date DESC, created_at DESC, id LIMIT 60 OFFSET ?").bind(offset),
+    env.DB.prepare("SELECT id, date, kind, json_extract(observation, '$.description') AS description FROM photos ORDER BY date DESC, created_at DESC, id LIMIT ? OFFSET ?").bind(size, offset),
     env.DB.prepare("SELECT COUNT(*) AS n FROM photos")]);
-  return { photos: page.results.map((p: any) => ({ ...p, url: `/api/files/photo/${p.id}`, thumb: `/api/files/thumb/${p.id}` })), total: total.results[0].n };
+  return { photos: page.results.map(withLinks), total: total.results[0].n };
+}
+const withLinks = (p: any) => ({ ...p, url: `/api/files/photo/${p.id}`, thumb: `/api/files/thumb/${p.id}` });
+/** Every picture of one week, for the weekly collage. The collage itself is drawn in the browser and not stored. */
+async function week(env: Env, start: string | null) {
+  if (!isDate(start)) throw new HttpError(400, "bad_date");
+  const { results } = await env.DB.prepare("SELECT id, date, kind FROM photos WHERE date BETWEEN ? AND ? ORDER BY date, created_at LIMIT 100").bind(start, addDays(start, 6)).all<any>();
+  return { photos: results.map(withLinks) };
+}
+/** Colours in the cartoon from the latest clear face photo, plus a clear body photo when there is one. */
+async function drawLook(env: Env) {
+  const newest = (kind: string, seen: string) => env.DB.prepare(`SELECT file_key, mime FROM photos WHERE kind = ? AND json_extract(observation, ?) = 1 AND json_extract(observation, '$.image_quality') = 'good' ORDER BY date DESC, created_at DESC LIMIT 1`).bind(kind, seen).first<{ file_key: string; mime: string }>();
+  const rows = (await Promise.all([newest("face", "$.face_visible"), newest("cat", "$.cat_visible")])).filter((r) => r !== null);
+  const files = (await Promise.all(rows.map((r) => load(env, r)))).filter((f) => f !== null);
+  if (!files.length) throw new HttpError(409, "no_photo");
+  const look = await readLook(env, files);
+  await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('look', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(JSON.stringify(look)).run();
+  return look;
 }
 const thumbKey = (id: string) => `thumbs/${id}.jpg`;
 
@@ -312,6 +330,8 @@ async function api(req: Request, env: Env): Promise<Response> {
       break;
     }
     case "GET album": return Response.json(await album(env, Math.max(0, Math.trunc(Number(url.searchParams.get("offset"))) || 0)));
+    case "GET week": return Response.json(await week(env, url.searchParams.get("start")));
+    case "POST look": return Response.json(await drawLook(env));
     case "PUT thumbs": { // a small copy for the photo wall, made in the browser
       const small = await upload(req, 0.3, "image");
       if (small.mime !== "image/jpeg") throw new HttpError(415, "bad_file_type");

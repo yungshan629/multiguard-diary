@@ -1,6 +1,8 @@
 import T from "./i18n.js";
 import { plot, s, strip } from "./chart.js";
 import { comment } from "./comment.js";
+import { cheer, hideMascot, say, syncMascot } from "./mascot.js";
+import { collage } from "./collage.js";
 
 const isApp = location.pathname.startsWith("/app"), root = document.getElementById("root");
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -42,7 +44,7 @@ async function shrink(file, max, q) {
 async function storePhoto(file, kind, date) {
   const r = await api("POST", `photos?date=${date}&kind=${kind}`, await shrink(file, 2048, 0.85), "image/jpeg");
   await shrink(file, 400, 0.75).then((s) => api("PUT", "thumbs/" + r.id, s, "image/jpeg")).catch(() => {}); // the wall falls back to the large one
-  album = null; return r;
+  album = null; week = null; return r;
 }
 /** The day a picture was taken: from its EXIF data if it has any, otherwise the file's date. */
 async function takenOn(file) {
@@ -70,16 +72,16 @@ async function loadAlbum() {
 }
 async function addToAlbum(files) {
   const bad = []; let n = 0;
-  for (const f of files) { albumBusy = t.albumAdding(++n, files.length); if (tab === "album") keepPlace(); try { await storePhoto(f, "album", await takenOn(f)); } catch (x) { bad.push(`${f.name}: ${err(x.message)}`); if (x.message === "signed_out") return; } }
-  albumBusy = ""; album = null; if (tab === "album") render(); toast(bad.length ? bad.join("\n") : t.albumAdded(files.length), bad.length ? 12000 : 4000);
+  for (const f of files) { albumBusy = t.albumAdding(++n, files.length); tab === "album" ? keepPlace() : toast(albumBusy, 60000); try { await storePhoto(f, "album", await takenOn(f)); } catch (x) { bad.push(`${f.name}: ${err(x.message)}`); if (x.message === "signed_out") return; } }
+  albumBusy = ""; album = null; try { await load(); } catch { return; } if (tab === "album" || tab === "log") keepPlace(); if (bad.length < files.length) cheer(); toast(bad.length ? bad.join("\n") : t.albumAdded(files.length), bad.length ? 12000 : 4000);
 }
-function openPhoto(i) {
+function openPhoto(i, list = album.photos) {
   const d = h("dialog", { className: "viewer", "aria-label": t.photo, onclose: () => d.remove(), onclick: (e) => e.target === d && d.close(), onkeydown: (e) => { if (e.key === "ArrowLeft") show(i - 1); if (e.key === "ArrowRight") show(i + 1); } });
   const show = (to) => {
-    const p = album.photos[to]; if (!p) return; i = to; const armed = h("button", { type: "button", className: "btn danger" }, t.remove);
-    armed.onclick = async () => { if (!armed.dataset.on) { armed.dataset.on = 1; armed.textContent = t.removeAsk; return; } armed.disabled = true; try { await api("DELETE", "photos/" + p.id); await load(); album = null; d.close(); render(); } catch (x) { armed.disabled = false; toast(err(x.message), 6000); } };
+    const p = list[to]; if (!p) return; i = to; const armed = h("button", { type: "button", className: "btn danger" }, t.remove);
+    armed.onclick = async () => { if (!armed.dataset.on) { armed.dataset.on = 1; armed.textContent = t.removeAsk; return; } armed.disabled = true; try { await api("DELETE", "photos/" + p.id); await load(); album = null; week = null; d.close(); render(); } catch (x) { armed.disabled = false; toast(err(x.message), 6000); } };
     d.replaceChildren(h("img", { src: p.url, alt: p.description || t.photo }), h("p", {}, h("b", {}, fmtFull(p.date))), ...(p.description ? [h("p", { className: "muted" }, p.description)] : []),
-      h("div", { className: "actions" }, h("button", { type: "button", className: "btn alt", disabled: i === 0, onclick: () => show(i - 1) }, t.newer), h("button", { type: "button", className: "btn alt", disabled: i === album.photos.length - 1, onclick: () => show(i + 1) }, t.older), h("button", { type: "button", className: "link", onclick: () => d.close() }, t.close), !S.demo && armed));
+      h("div", { className: "actions" }, h("button", { type: "button", className: "btn alt", disabled: i === 0, onclick: () => show(i - 1) }, t.newer), h("button", { type: "button", className: "btn alt", disabled: i === list.length - 1, onclick: () => show(i + 1) }, t.older), h("button", { type: "button", className: "link", onclick: () => d.close() }, t.close), !S.demo && armed));
   };
   document.body.append(d); show(i); d.showModal();
 }
@@ -87,10 +89,106 @@ function albumView() {
   if (!album) loadAlbum();
   const months = new Map(); album?.photos.forEach((p, i) => { const m = p.date.slice(0, 7); months.set(m, [...(months.get(m) ?? []), [p, i]]); });
   const month = (m) => new Intl.DateTimeFormat(lang === "zh" ? "zh-TW" : "en-NZ", { year: "numeric", month: "long", timeZone: "UTC" }).format(new Date(m + "-01T00:00:00Z"));
-  return [!S.demo && h("section", { className: "panel" }, h("label", { htmlFor: "af" }, t.albumAdd), h("p", { className: "muted" }, t.albumHelp), albumBusy ? h("p", { className: "busy", role: "status" }, albumBusy) : h("input", { id: "af", type: "file", accept: "image/*", multiple: true, onchange: (e) => e.target.files.length && addToAlbum([...e.target.files].slice(0, 50)) })),
+  return [weekView(), !S.demo && h("section", { className: "panel" }, h("label", { htmlFor: "af" }, t.albumAdd), h("p", { className: "muted" }, t.albumHelp), albumBusy ? h("p", { className: "busy", role: "status" }, albumBusy) : h("input", { id: "af", type: "file", accept: "image/*", multiple: true, onchange: (e) => e.target.files.length && addToAlbum([...e.target.files].slice(0, 50)) })),
     h("section", { className: "panel" }, h("h2", { className: "verdict" }, album ? t.albumCount(album.total) : t.albumLoading), album && !album.total && h("p", {}, t.albumEmpty),
       [...months].map(([m, ps]) => h("div", {}, h("h3", {}, month(m)), h("div", { className: "wall" }, ps.map(([p, i]) => h("button", { type: "button", "aria-label": `${fmtFull(p.date)} ${p.description ?? ""}`, onclick: () => openPhoto(i) }, h("img", { src: p.thumb, alt: "", loading: "lazy" })))))),
       album && album.photos.length < album.total && h("button", { className: "btn alt", onclick: (e) => { e.currentTarget.disabled = true; loadAlbum(); } }, t.albumMore))];
+}
+
+/* ---------- strip of recent photos under the title ---------- */
+let film = null, stripKey = "", stripPos = 0, stripHold = 0;
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+/** Kept between redraws, so it does not jump back to the start each time something is saved. */
+function photoStrip() {
+  if (!S.wall?.length && S.demo) return null;
+  const k = lang + JSON.stringify(S.wall.map((p) => p.id)); if (film && k === stripKey) return film; stripKey = k;
+  const tile = (p, i, copy) => h("button", { type: "button", className: "shot", tabIndex: copy ? -1 : 0, "aria-hidden": copy ? "true" : null, "aria-label": `${t.photo} ${fmtFull(p.date)}`, onclick: () => openPhoto(i, S.wall) }, h("img", { src: p.thumb, alt: "" }));
+  const add = !S.demo && h("label", { className: "shot add" }, icon("M12 5v14M5 12h14"), S.wall.length ? "" : t.stripEmpty, h("input", { type: "file", accept: "image/*", multiple: true, "aria-label": t.albumAdd, onchange: (e) => e.target.files.length && addToAlbum([...e.target.files].slice(0, 50)) }));
+  const hold = () => (stripHold = Date.now() + 5000);
+  film = h("section", { className: "strip", "aria-label": t.stripLabel, onpointerdown: hold, onpointermove: hold, onwheel: hold, onfocusin: hold, ontouchmove: hold }, h("div", { className: "reel" }, add, S.wall.map((p, i) => tile(p, i))));
+  stripPos = 0; return film;
+}
+/** Drifts slowly, and stops while someone is touching it. A second copy of the photos makes the loop seamless. */
+setInterval(() => {
+  if (!film?.isConnected || document.hidden || calm.matches) return; const reel = film.firstChild, twin = film.children[1];
+  if (!twin) { if (reel.offsetWidth > film.clientWidth + 40) { const c = reel.cloneNode(true); c.querySelectorAll(".add").forEach((x) => x.replaceWith(h("span", { className: "shot gapless" }))); c.setAttribute("aria-hidden", "true"); c.querySelectorAll("button").forEach((b, i) => { b.tabIndex = -1; b.onclick = () => openPhoto(i, S.wall); }); film.append(c); } return; }
+  if (Date.now() < stripHold) return void (stripPos = film.scrollLeft);
+  stripPos += 0.5; if (stripPos >= reel.offsetWidth) stripPos -= reel.offsetWidth; film.scrollLeft = stripPos;
+}, 33);
+
+/* ---------- the week in one picture ---------- */
+let week = null; // { start, photos, url, blob }
+const plusDays = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+const weekStart = (d) => plusDays(d, -((new Date(d + "T00:00:00Z").getUTCDay() + 6) % 7)); // Monday
+const weekDates = (s) => `${fmtDate(s)} – ${fmtDate(plusDays(s, 6))}`, inWeek = (s) => (x) => x.date >= s && x.date <= plusDays(s, 6);
+/** Plain counts of what was written down. Days without an entry are left out, never counted as bad. */
+function weekFacts(s) {
+  const L = S.logs.filter(inWeek(s)), faces = S.photos.filter((p) => p.kind === "face" && p.face && inWeek(s)(p)), out = [];
+  for (const m of ["appetite", "activity"]) { const v = L.map((l) => l[m]).filter((x) => x !== null); if (v.length) out.push(t.wk_tap(t["m_" + m], v.length, v.filter((x) => x < 2).length)); }
+  const w = L.filter((l) => l.weight_kg != null), before = S.logs.filter((l) => l.weight_kg != null && l.date < s).at(-1);
+  if (w.length) out.push(t.wk_weight(w.at(-1).weight_kg.toFixed(2), before && (w.at(-1).weight_kg - before.weight_kg).toFixed(2)));
+  if (faces.length) { const top = faces.reduce((a, b) => (b.face.sum / b.face.max > a.face.sum / a.face.max ? b : a)); out.push(t.wk_face(faces.length, inTen(top.face))); }
+  const tags = {}; for (const l of L) for (const k of l.tags) tags[k] = (tags[k] ?? 0) + 1; const list = Object.entries(tags).map(([k, n]) => `${t["t_" + k]} ${t.wk_times(n)}`); if (list.length) out.push(list.join(lang === "zh" ? "、" : ", "));
+  return { days: L.length, lines: out };
+}
+async function openWeek(start) {
+  if (week?.url) URL.revokeObjectURL(week.url); const w = (week = { start, lang, photos: null });
+  try {
+    w.photos = S.demo ? S.wall.filter(inWeek(start)).reverse() : (await api("GET", "week?start=" + start)).photos;
+    w.blob = await collage({ photos: w.photos, title: t.wk_title(S.settings.cat_name || t.wk_cat), dates: weekDates(start), foot: [t.wk_foot(w.photos.length, weekFacts(start).days), "MultiGuard Diary"], look: S.look, label: fmtDate });
+    w.url = w.blob && URL.createObjectURL(w.blob);
+  } catch (x) { w.photos ??= []; toast(err(x.message), 6000); }
+  if (week === w && tab === "album") keepPlace();
+}
+async function shareWeek() {
+  const file = new File([week.blob], `${S.settings.cat_name || "cat"}-${week.start}.jpg`, { type: "image/jpeg" });
+  if (navigator.canShare?.({ files: [file] }) && matchMedia("(pointer: coarse)").matches) { try { await navigator.share({ files: [file] }); cheer(); } catch { /* closed without sharing */ } return; }
+  h("a", { href: week.url, download: file.name }).click(); cheer();
+}
+function weekView() {
+  const now = weekStart(S.today); if (!week || week.lang !== lang) openWeek(week?.start ?? now);
+  const s = week.start, f = weekFacts(s), turn = (n) => h("button", { type: "button", className: "btn alt", disabled: n > 0 && s >= now, onclick: () => { openWeek(plusDays(s, n)); keepPlace(); } }, n < 0 ? t.wk_prev : t.wk_next);
+  return h("section", { className: "panel week" }, h("h2", { className: "verdict" }, s === now ? t.wk_now : t.wk_of(weekDates(s))), s === now && h("p", { className: "muted" }, t.wk_running(weekDates(s))),
+    week.url ? h("img", { className: "collage", src: week.url, alt: t.wk_alt(week.photos.length) }) : h("p", {}, week.photos ? t.wk_none : t.wk_making),
+    f.lines.length > 0 && h("ul", {}, f.lines.map((x) => h("li", {}, x))),
+    h("div", { className: "actions" }, week.url && h("button", { type: "button", className: "btn", onclick: shareWeek }, t.wk_save), turn(-1), turn(1)));
+}
+/** Shown on the first visit after a week has ended, until it is opened or closed. */
+function weekCard() {
+  const s = plusDays(weekStart(S.today), -7), pics = S.wall.filter(inWeek(s)); if (!pics.length || store.get("mg_week") === s) return null;
+  const done = () => store.set("mg_week", s);
+  return h("section", { className: "panel weekcard" }, h("div", { className: "peek", "aria-hidden": "true" }, pics.slice(0, 3).map((p) => h("img", { src: p.thumb, alt: "" }))), h("div", {}, h("h2", {}, t.wk_ready), h("p", { className: "muted" }, weekDates(s)), h("div", { className: "actions" }, h("button", { type: "button", className: "btn", onclick: () => { done(); openWeek(s); go("album"); } }, t.wk_open), h("button", { type: "button", className: "link", onclick: () => { done(); keepPlace(); } }, t.wk_later))));
+}
+
+/* ---------- the cartoon cat ---------- */
+let greeted = false, lookTried = false;
+const pick1 = (n) => document.querySelectorAll(".capture input")[n]?.click();
+/** The one thing still missing today, or null. It never asks twice in a row by itself. */
+function nextThing() {
+  if (S.demo) return null; const L = S.logs.find((l) => l.date === S.today);
+  if (!S.photos.some((p) => p.kind === "face" && p.date === S.today)) return { text: t.cat_face, run: () => pick1(0) };
+  if (L?.appetite == null) return { text: t.cat_eat, run: () => document.querySelector(".pick")?.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth", block: "center" }) };
+  if (logDate === S.today && weightDue()) return { text: t.cat_weigh, run: () => document.getElementById("w")?.focus() };
+  return null;
+}
+/** On a day when the real cat is unwell the cartoon stays quiet instead of celebrating. */
+const unwell = () => { const L = S.logs.find((l) => l.date === S.today); return L?.appetite === 0 || L?.activity === 0 || L?.tags?.includes("vomiting") || S.photos.some((p) => p.date === S.today && p.level === "high"); };
+const party = () => { if (S && !unwell()) cheer(); };
+function tapCat(fromBubble) {
+  const n = nextThing(), onToday = tab === "log" && logDate === S.today;
+  if (n && fromBubble === true && !S.demo) { if (!onToday) { logDate = S.today; go("log"); } return n.run(); }
+  if (n) return say(n.text); if (S.demo) { cheer(); return say(t.cat_demo); }
+  party(); say(unwell() ? t.cat_quiet : t.cat_done);
+}
+function wakeCat() {
+  if (!S || store.get("mg_cat") === "off") return hideMascot(); const hour = new Date().getHours();
+  syncMascot({ show: true, look: S.look, label: t.cat_label(S.settings.cat_name || t.wk_cat), asleep: hour >= 23 || hour < 6, listening: !!rec, tap: tapCat });
+  if (!greeted) { greeted = true; setTimeout(() => { if (!S || rec) return; const n = nextThing(); say(S.demo ? t.cat_demo : n ? n.text : unwell() ? t.cat_quiet : t.cat_done, 5000); }, 1200); }
+}
+/** Colours the cartoon in from the photos, once. */
+async function getLook() {
+  if (!S?.ai || S.demo || S.look || lookTried || !S.photos.some((p) => p.observation?.face_visible && p.observation.image_quality === "good")) return;
+  lookTried = true; try { await api("POST", "look"); await load(); redrawSoon(); cheer(); say(t.cat_new); } catch { /* tried again on the next visit, or from the settings */ }
 }
 
 /* ---------- face ---------- */
@@ -151,7 +249,7 @@ function weightDue() {
 }
 async function sendPhoto(file, kind) {
   if (!file) return; busy = t.photoSaving; render();
-  try { await storePhoto(file, kind, logDate); await load(); toast(t.photoSaved); } catch (x) { toast(err(x.message), 6000); }
+  try { await storePhoto(file, kind, logDate); await load(); toast(t.photoSaved); setTimeout(party, 300); } catch (x) { toast(err(x.message), 6000); }
   busy = ""; render(); readPending();
 }
 /** Turns a stored recording into text, writes it into that day's diary, and only then deletes the recording. */
@@ -165,7 +263,7 @@ async function writeDown(v) {
     Object.assign(draft, fields, { tags }); if (unsaved?.date === v.date) Object.assign(unsaved.fields, fields);
     const box = document.getElementById("n"); if (box) { const at = [box.selectionStart, box.selectionEnd]; box.value = note; if (document.activeElement === box) box.setSelectionRange(...at); }
   }
-  await api("PUT", "logs/" + v.date, fields); await api("DELETE", "voice/" + v.id); toast(t.voiceWritten); return true;
+  await api("PUT", "logs/" + v.date, fields); await api("DELETE", "voice/" + v.id); toast(t.voiceWritten); party(); return true;
 }
 function voiceRow(v) {
   return h("div", { className: "voice" }, h("b", {}, t.voiceNote), reading.has(v.id) ? h("p", { className: "busy", role: "status" }, t.voiceReading) : [h("p", { className: "muted" }, v.error === "no_speech" ? t.heardNothing : t.voiceWaiting + (v.error ? err(v.error) : "")),
@@ -192,6 +290,7 @@ async function readPending() {
     try { await api("POST", `photos/${p.id}?lang=${lang}`); } catch (x) { if (x.message === "network") { tried.delete(p.id); reading.delete(p.id); return redrawSoon(); } }
     reading.delete(p.id); album = null; try { await load(); } catch { return; } redrawSoon();
   }
+  getLook();
 }
 /** Up to five everyday pictures at once. One is read by the AI; the rest only go to the album, to spare the daily quota for faces. */
 async function sendLife(files) {
@@ -232,7 +331,7 @@ function logView() {
   const due = weightDue(), today = S.photos.filter((p) => p.date === logDate);
   const file = (kind, text, d, cls) => h("label", { className: cls }, icon(d), text, h("input", { type: "file", accept: "image/*", disabled: !!busy || !!rec, multiple: kind === "cat", onchange: (e) => (kind === "cat" ? e.target.files.length && sendLife([...e.target.files]) : sendPhoto(e.target.files[0], kind)) }));
   const weightBox = h("div", {}, h("label", { htmlFor: "w" }, t.weight), due && h("p", { className: "muted" }, due), h("div", { className: "unit" }, h("input", { id: "w", type: "number", inputMode: "decimal", step: "0.01", min: "0.3", max: "20", value: draft.weight, oninput: (e) => (draft.weight = e.target.value), onchange: () => change("weight_kg", draft.weight) }), h("span", {}, "kg")));
-  return [
+  return [ weekCard(),
     h("section", { className: "panel" },
       h("div", { className: "capture" }, file("face", t.shootFace, FACE_ICON, ""), h("button", { type: "button", className: rec ? "rec" : "", disabled: !!busy, onclick: record }, icon(rec ? STOP : MIC), rec ? t.stopRec : t.startRec), file("cat", t.shootCat, CAM, "quiet")),
       !today.some((p) => p.kind === "face") && h("p", { className: "muted" }, t.faceTip),
@@ -441,6 +540,8 @@ function settingsView() {
       h("div", { className: "row" }, f("cat_name", t.catName, "text"), f("ref_weight", `${t.refWeight} (kg)`, "number", { step: "0.01", min: "0.3", max: "20" })), h("p", { className: "muted" }, t.refHelp),
       h("div", {}, h("label", { htmlFor: "scale" }, t.scale), h("select", { id: "scale" }, ["pet", "held"].map((v) => h("option", { value: v, selected: (st.scale || "pet") === v }, t["scale_" + v])))),
       f("baseline_weight", t.baseStart, "date"), h("p", { className: "muted" }, t.baseHelp), h("button", { className: "btn" }, t.saveSettings)),
+    h("section", { className: "panel" }, h("h2", {}, t.cat_title), h("label", { className: "check" }, h("input", { type: "checkbox", checked: store.get("mg_cat") !== "off", onchange: (e) => { store.set("mg_cat", e.target.checked ? "on" : "off"); wakeCat(); } }), t.cat_show),
+      h("p", { className: "muted" }, S.look ? t.cat_breed(S.look["breed_" + lang]) : t.cat_need), S.ai && h("button", { type: "button", className: "btn alt", onclick: act(async (b) => { b.textContent = t.vetReading; await api("POST", "look"); }, t.cat_redrawn) }, S.look ? t.cat_redraw : t.cat_draw)),
     h("section", { className: "panel" }, h("p", {}, t.privacy), h("a", { href: "/api/export" }, t.exportData), h("p", { className: "muted" }, t.exportHelp))];
 }
 const methodView = () => [[t.m1, t.m1t], [t.m2, t.m2t, true], [t.m3, t.m3t], [t.m4, t.m4t]].map(([a, b, fig]) => h("section", { className: "panel" }, h("h2", {}, a), h("p", {}, b), fig && [h("img", { className: "plot", src: "/detection.png", alt: t.m2t }), h("p", { className: "muted" }, t.m2c)]));
@@ -453,10 +554,11 @@ let bootError = null;
 function render() {
   t = T[lang]; document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
   const flip = h("button", { className: "link", lang: lang === "zh" ? "en" : "zh-Hant", onclick: () => { lang = lang === "zh" ? "en" : "zh"; store.set("mg_lang", lang); render(); } }, t.other);
-  if (!S) return root.replaceChildren(isApp ? signin(bootError) : h("div", { className: "signin" }, err(bootError)));
+  if (!S) { hideMascot(); return root.replaceChildren(isApp ? signin(bootError) : h("div", { className: "signin" }, err(bootError))); }
   const tabs = S.demo ? ["trends", "labs", "album", "method"] : ["log", "trends", "labs", "album", "settings"], view = { log: logView, trends: trendsView, labs: labsView, album: albumView, settings: settingsView, method: methodView }[tab]();
   root.replaceChildren(h("div", { className: "wrap" }, h("header", { className: "top" }, h("h1", {}, S.settings.cat_name || "MultiGuard Diary", S.settings.cat_name && h("span", {}, "  MultiGuard Diary")), flip, !S.demo && h("button", { className: "link", onclick: async () => { await api("POST", "logout").catch(() => {}); S = null; bootError = null; render(); } }, t.signout)),
-    S.demo && h("p", { className: "banner" }, t.demoNote), h("main", {}, [view].flat(9).filter(Boolean))), h("nav", {}, tabs.map((x) => h("button", { "aria-current": x === tab ? "page" : null, onclick: () => go(x) }, t[x]))));
+    S.demo && h("p", { className: "banner" }, t.demoNote), tab !== "settings" && tab !== "method" && photoStrip(), h("main", {}, [view].flat(9).filter(Boolean))), h("nav", {}, tabs.map((x) => h("button", { "aria-current": x === tab ? "page" : null, onclick: () => go(x) }, t[x]))));
+  if (film?.isConnected) film.scrollLeft = stripPos; wakeCat();
 }
 load().catch((e) => { bootError = e.message === "signed_out" ? null : e.message; }).finally(() => { render(); readPending(); });
 // Phones suspend pages in the background, which cuts a reading off. Pick it up on return.

@@ -32,6 +32,7 @@ class Stub(BaseHTTPRequestHandler):
             elif mode["printed"]: o = {**base, "has_interpretation": True, "author": "Dr Test", "original": "Urea is mildly increased.", "en": "Urea is a little high.", "zh": "尿素輕微偏高。", "mentions": [dict(code="BUN", name="BUN", says="high")], "follow_ups": [dict(en="Urine specific gravity", zh="尿比重")]}
             else: o = base
         elif "transcript" in p: o = VOICE if "appetite" in p else {"transcript": "醫生說腎指數高一點"}
+        elif "pattern" in p: mode["look"] = len(imgs); o = dict(cat_visible=True, breed_en="Domestic shorthair", breed_zh="米克斯（短毛）", pattern="tabby", base="#ab8f6b", mark="#4a3a2b", light="#e8dcc6", eye="#8fb86a", nose="red;}</style>", patch="#4a3a2b", white_chest=False, white_paws=False, long_hair=False, ears="upright")
         elif "muzzle" in p: o = dict(face_visible=mode["face"] != "asleep", image_quality="good", doing="sleeping" if mode["face"] == "asleep" else "awake", ears="1", eyes="1", muzzle="1" if mode["face"] == "sore" else "0", whiskers="0", head="cannot_see", description="眼睛半閉。")
         elif "thinner" in p:
             new = "A" if imgs[0] == mode["new"] else "B"; mode["order"].add(new)
@@ -61,7 +62,7 @@ try:
         # public demo
         pg.goto(BASE + "/"); pg.wait_for_selector("figure svg"); ok("drifting down" in pg.inner_text("main"), "demo shows the detected decline"); shot("demo-trends"); ok(wide() <= 0, "demo fits a phone")
         pg.click("nav button:nth-child(2)"); pg.wait_for_selector(".multiples svg"); ok("outside the range" in pg.inner_text("main") and "Potassium 3.4 ▼: not mentioned" in pg.inner_text("main"), "demo: vet comments first, gap raised"); shot("demo-labs"); ok(wide() <= 0, "labs fit a phone")
-        pg.click("nav button:nth-child(3)"); pg.wait_for_selector(".wall img"); shot("demo-album"); ok(wide() <= 0, "photo wall fits a phone"); pg.click("nav button:nth-child(4)"); shot("demo-method")
+        pg.click("nav button:nth-child(3)"); pg.wait_for_selector(".wall img"); pg.wait_for_selector("img.collage"); pg.wait_for_selector(".mascot svg"); ok(pg.locator(".strip .reel").first.locator("button").count() == 13, "demo: photo strip"); shot("demo-album"); ok(wide() <= 0, "photo wall fits a phone"); pg.click("nav button:nth-child(4)"); shot("demo-method")
         # private side is closed
         api = lambda m, u, **k: ctx.request.fetch(BASE + u, method=m, headers={"origin": BASE, **k.pop("headers", {})}, **k)
         for m, u in [("GET", "/api/state"), ("GET", "/api/export"), ("PUT", "/api/logs/2026-01-01"), ("GET", "/api/files/report/x"), ("POST", "/api/reports")]: ok(api(m, u).status == 401, f"signed out: {m} {u} refused")
@@ -118,6 +119,14 @@ try:
         ok("今天就聯絡獸醫" in pg.inner_text("main") and "AI 原本評 3/8" in pg.inner_text("main"), "one tap corrects the score and raises the warning")
         fid = [q for q in api("GET", "/api/state").json()["photos"] if q["owner_face"]][0]["id"]; ok(api("PUT", "/api/photos/" + fid, data={"parts": {"ears": 2}}).status == 400, "too few parts refused")
         pg.click("nav button:nth-child(2)"); pg.wait_for_selector("pre"); ok("4/8 (0.50), corrected by me" in pg.inner_text("pre"), "face score reaches the vet summary"); shot("app-face-trend")
+        # the cartoon takes its colours from the photos; the week becomes one picture
+        ok(until(lambda: state()["look"]), "cartoon coloured in by itself"); lk = state()["look"]; ok(lk["base"] == "#ab8f6b" and "nose" not in lk and mode["look"] == 2 and "look" not in state()["settings"], "only real colours are kept, face and body photo used")
+        pg.click("nav button:nth-child(1)"); pg.wait_for_selector(".strip img"); ok(until(lambda: "#ab8f6b" in pg.inner_html(".mascot")), "cartoon wears them"); pg.locator(".mascot .art").click(); pg.wait_for_selector(".bubble:visible"); shot("app-mascot", False); ok(wide() <= 0, "cat and strip fit a phone")
+        bx = pg.locator(".mascot .art").bounding_box(); pg.mouse.move(bx["x"] + 40, bx["y"] + 50); pg.mouse.down(); pg.mouse.move(200, 500, steps=6); up_y = pg.locator(".mascot .art").bounding_box()["y"]; shot("app-mascot-held", False); pg.mouse.up(); time.sleep(.6); b2 = pg.locator(".mascot .art").bounding_box(); print("     cat", bx, up_y, b2); ok(up_y < 520 and abs(b2["y"] - 699) < 3 and abs(b2["x"] - 160) < 12, "dragged cat lands back on the bar")
+        mon = t0 - dt.timedelta(days=t0.weekday() + 7); [save((t0 - mon).days - i, i + 2, "album") for i in range(3)]; pg.reload(); pg.wait_for_selector(".weekcard"); shot("app-weekcard", False); pg.click("text=打開看"); pg.wait_for_selector("img.collage"); shot("app-week")
+        sz = pg.evaluate("(async()=>{const i=document.querySelector('img.collage');await i.decode();return [i.naturalWidth,i.naturalHeight]})()"); ok(sz == [1080, 1350], "last week drawn as one picture")
+        with pg.expect_download() as dl: pg.click("text=儲存圖片")
+        ok(dl.value.suggested_filename.endswith(f"{mon}.jpg"), "collage can be saved"); pg.click("nav button:nth-child(1)"); ok(pg.locator(".weekcard").count() == 0, "card goes away once opened"); ok(api("GET", "/api/week?start=x").status == 400, "bad week refused")
         # photo wall: old pictures are filed under the day they were taken and never reach the model
         import struct
         ex = b"Exif\0\0MM\0*\0\0\0\x08" + struct.pack(">HHHLLL", 1, 0x8769, 4, 1, 26, 0) + struct.pack(">HHHLLL", 1, 0x9003, 2, 20, 44, 0) + b"2019:05:04 10:00:00\0"

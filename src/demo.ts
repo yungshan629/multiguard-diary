@@ -53,8 +53,10 @@ export function demoState(today: string) {
   };
   const faces = [face(0, [0, 0, 0, 0, 0], null), face(1, [0, 0, 0, 0, 0], null), face(3, [1, 1, 0, 1, 0], [1, 1, 0, 0, 0]), face(4, [0, 1, 0, 0, 0], null), face(6, [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]), face(8, [0, 0, 0, 0, 0], null), face(11, [0, 1, 0, 0, 0], null)];
   const settings = { cat_name: "Mochi", ref_weight: "4.62" };
+  const all = [...faces, ...photos].sort((a, b) => (a.date < b.date ? 1 : -1));
   return {
-    demo: true, today, settings, logs, ai: false,
+    demo: true, today, settings, logs, ai: false, wall: all.map((p) => ({ id: p.id, date: p.date, kind: p.kind, url: p.url, thumb: p.url, description: p.observation.description })),
+    look: { pattern: "tabby", base: "#b19a7a", mark: "#5d4c38", light: "#e9dfcc", eye: "#bcc678", nose: "#a8635a", breed_en: "Domestic shorthair", breed_zh: "米克斯（短毛）", ears: "upright" },
     photos: markFaces([...faces, ...photos.map((p) => ({ ...p, owner_face: null }))].sort((a, b) => (a.date < b.date ? 1 : -1))), voice: [], photo_signs: photoSigns([...photos].reverse().flatMap((p) => (p.comparison ? [p.comparison] : []))),
     reports: [latest, rep(118, "Harbour Vets (invented)", si(171, 11.0, 1.44, 4.3, 38)), rep(260, "Clinic A (invented)", old(1.8, 29, 4.3, 4.4, 36)), rep(410, "Clinic A (invented)", old(1.7, 28, 4.1, 4.5, 40))],
     analysis: analyseLogs(logs, settings),

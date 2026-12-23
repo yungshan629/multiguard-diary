@@ -209,3 +209,23 @@ export async function readFace(env: Env, file: Media, lang: string) {
   const face = o.face_visible === true && quality !== "blurred" && (doing === "awake" || doing === "unclear") ? faceScore(Object.fromEntries(FACE_PARTS.map((k) => [k, ["0", "1", "2"].includes(o[k]) ? Number(o[k]) : null]))) : null;
   return { face_visible: o.face_visible === true, image_quality: quality, doing, face, description: String(o.description ?? "").slice(0, 400) };
 }
+
+const COATS = ["tabby", "solid", "bicolour", "tuxedo", "calico", "tortoiseshell", "colourpoint"], COLOURS = ["base", "mark", "light", "eye", "nose", "patch"] as const;
+const hex = (d: string) => ({ type: "string", description: `${d}, as #rrggbb` });
+const LOOK_SCHEMA = {
+  type: "object", required: ["cat_visible", "breed_en", "breed_zh", "pattern", ...COLOURS, "white_chest", "white_paws", "long_hair", "ears"],
+  properties: {
+    cat_visible: { type: "boolean" },
+    breed_en: { type: "string", description: "Best guess, at most 5 words. Most cats are not a pedigree breed: then say Domestic shorthair or Domestic longhair" }, breed_zh: { type: "string", description: "The same in Traditional Chinese (Taiwan), such as 米克斯（短毛）" },
+    pattern: { type: "string", enum: COATS }, base: hex("Main coat colour"), mark: hex("Darker stripes, patches or points; for bicolour and tuxedo the same as base"), light: hex("Muzzle, chin and any white parts"),
+    eye: hex("Iris"), nose: hex("Nose leather"), patch: hex("Second patch colour of a calico or tortoiseshell, otherwise the same as mark"),
+    white_chest: { type: "boolean", description: "Clearly white, not just lighter" }, white_paws: { type: "boolean" }, long_hair: { type: "boolean" }, ears: { type: "string", enum: ["upright", "folded"] },
+  },
+};
+/** Only the coat is read from the photos. The page draws the cartoon itself, so nothing but these few values can reach it. */
+export async function readLook(env: Env, files: Media[]) {
+  const o = await generate(env, `These photos show one cat. Describe its coat so that a simple cartoon of it can be coloured in. Give the colours the cat would have in neutral daylight, correcting for warm or dark lighting. ${DATA_ONLY}`, LOOK_SCHEMA, files);
+  if (o.cat_visible !== true) throw new HttpError(422, "no_cat");
+  const colours = Object.fromEntries(COLOURS.flatMap((k) => (/^#[0-9a-f]{6}$/i.test(o[k]) ? [[k, String(o[k]).toLowerCase()]] : [])));
+  return { ...colours, pattern: pick(o.pattern, COATS, "solid"), breed_en: String(o.breed_en ?? "").slice(0, 60), breed_zh: String(o.breed_zh ?? "").slice(0, 40), white_chest: o.white_chest === true, white_paws: o.white_paws === true, long_hair: o.long_hair === true, ears: pick(o.ears, ["upright", "folded"], "upright") };
+}

@@ -109,6 +109,18 @@ async function addPhoto(req: Request, env: Env, url: URL) {
   await putFile(env, file_key, file.mime, file.bytes);
   await env.DB.prepare("INSERT INTO photos (id, date, kind, file_key, mime, created_at) VALUES (?,?,?,?,?,?)").bind(id, date, kind, file_key, file.mime, new Date().toISOString()).run();
   // The photo is already safe; a failed reading must not lose it.
+  return readPhoto(env, { id, date: date as string, kind }, file, lang);
+}
+
+/** Tries again on a stored photo, for when the AI was busy or out of quota. */
+async function rereadPhoto(env: Env, id: string, lang: string) {
+  const row = await env.DB.prepare("SELECT id, date, kind, file_key, mime FROM photos WHERE id = ?").bind(id).first<{ id: string; date: string; kind: string; file_key: string; mime: string }>();
+  const file = row && (await load(env, row));
+  if (!row || !file) throw new HttpError(404, "not_found");
+  return readPhoto(env, row, file, lang);
+}
+
+async function readPhoto(env: Env, { id, date, kind }: { id: string; date: string; kind: string }, file: Media, lang: string) {
   let observation: any = null, comparison: Comparison | null = null, error: string | null = null;
   try {
     if (kind === "bowl") {
@@ -263,7 +275,7 @@ async function api(req: Request, env: Env): Promise<Response> {
       if (ops.length) await env.DB.batch(ops);
       break;
     }
-    case "POST photos": return Response.json(await addPhoto(req, env, url));
+    case "POST photos": return Response.json(b ? await rereadPhoto(env, b, url.searchParams.get("lang") ?? "zh") : await addPhoto(req, env, url));
     // The recording is read once and never stored; the owner checks the text before saving it.
     case "POST voice": { const audio = await upload(req, 5, "audio"); return Response.json(b === "vet" ? await hearVet(env, audio) : await hearNote(env, audio)); }
     case "PUT photos": { // the owner's own scores for a face photo

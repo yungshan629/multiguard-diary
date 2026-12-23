@@ -163,16 +163,17 @@ function tapView(m) {
   const items = a.dates.map((d, i) => { const l = S.logs.find((q) => q.date === d); return { d, v: a.values[i], tip: [fmtFull(d), t[`${m}_${a.values[i]}`], ...(l?.tags ?? []).map((k) => t["t_" + k]), l?.note?.slice(0, 48)].filter(Boolean).join("\n") }; });
   return h("section", { className: "panel" }, status(m), a.n > 0 && [h("div", {}, strip({ days, rows: [0, 1, 2, 3].map((v) => t[`${m}_${v}`]), items, fmtDate, label: t["m_" + m] }), legend(key("less", t.lessThan), key("usual", t.usualOrMore))), table([t.date, t["m_" + m]], [...items].reverse().filter((x) => x.d >= days[0]).map((x) => [fmtFull(x.d), t[`${m}_${x.v}`]]))]);
 }
+const readAgain = (p) => p.error && S.ai && !S.demo && h("button", { type: "button", className: "link", onclick: act(async (b) => { b.textContent = t.vetReading; const r = await api("POST", `photos/${p.id}?lang=${lang}`); if (r.error) return err(r.error); }, t.rereadPhoto) }, t.reread);
 const sep = () => (lang === "zh" ? "，" : ". ");
 function photoRow(p) {
   if (p.kind === "face") return h("div", { className: "photo" + (faceDraft?.id === p.id ? " scoring" : "") }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: t.facePhoto, loading: "lazy" })),
-    h("div", {}, h("b", {}, `${fmtFull(p.date)}${sep()}${t.facePhoto}`), p.error && h("p", { className: "muted" }, err(p.error)), faceResult(p), !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => api("DELETE", "photos/" + p.id)) }, t.remove)));
+    h("div", {}, h("b", {}, `${fmtFull(p.date)}${sep()}${t.facePhoto}`), p.error && h("p", { className: "muted" }, err(p.error)), readAgain(p), faceResult(p), !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => api("DELETE", "photos/" + p.id)) }, t.remove)));
   const o = p.observation, c = p.comparison, changed = c?.comparable ? Object.entries(c.signs).filter(([, v]) => v === "now").map(([k]) => t["sign_" + k]) : [];
   const head = !o ? null : p.kind === "bowl" ? (o.food_visible ? t["left_" + o.left] : t.noBowl) : o.cat_visible ? [t["p_" + o.posture], o.image_quality !== "good" && t["q_" + o.image_quality]].filter(Boolean).join(sep()) : t.noCat;
   return h("div", { className: "photo" }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: o?.description || t.photo, loading: "lazy" })),
     h("div", {}, h("b", {}, fmtFull(p.date)), head && h("p", {}, head), o?.description && h("p", { className: "muted" }, o.description),
       p.kind !== "bowl" && o?.cat_visible && h("p", {}, !c ? t.cmpNone : !c.comparable ? t.cmpCant : changed.length ? t.cmpDiff(fmtFull(c.ref_date), changed.join(lang === "zh" ? "、" : ", ")) : t.cmpSame(fmtFull(c.ref_date))),
-      changed.length > 0 && h("p", { className: "muted" }, c.evidence), p.error && h("p", { className: "muted" }, err(p.error)),
+      changed.length > 0 && h("p", { className: "muted" }, c.evidence), p.error && h("p", { className: "muted" }, err(p.error)), readAgain(p),
       !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => api("DELETE", "photos/" + p.id)) }, t.remove)));
 }
 function photosView() {

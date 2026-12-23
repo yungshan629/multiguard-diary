@@ -89,6 +89,7 @@ try:
 
         # blood test: read, check, correct, confirm
         pdf = pg.context.new_page(); pdf.set_content("<h1>Blood test</h1><p>CREA 158 umol/L</p>"); data = pdf.pdf() + b"%" + os.urandom(2_500_000); pdf.close()
+        mode["fail"] = True; r = up(4, 1, "face"); mode["fail"] = False; ok(r["error"] and api("POST", f"/api/photos/{r['id']}?lang=zh").json()["observation"]["face"], "a photo the AI could not read can be read again")
         # face photo: the model screens, the owner scores without seeing its numbers
         mode["face"] = "asleep"; r = up(3, 1, "face"); ok(r["observation"]["face"] is None, "sleeping cat is not scored")
         mode["face"] = "sore"; pg.reload(); pg.wait_for_selector(".capture"); shot("app-today"); pg.locator(".capture input").first.set_input_files({"name": "f.jpg", "mimeType": "image/jpeg", "buffer": jpg}); pg.locator(".state", has_text="表情可能有疼痛跡象").wait_for()

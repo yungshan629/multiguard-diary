@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).parent.parent; OUT = pathlib.Path(os.environ.get("SHOTS", tempfile.mkdtemp())); OUT.mkdir(exist_ok=True, parents=True)
 PORT, BASE, PASS = 8791, "http://localhost:8791", "test-passcode-123"
-seen, mode = [], {"fail": False, "models": set(), "new": None, "lab": None, "face": "calm", "vet": 0, "printed": True, "pages": None, "second": None, "order": set()}
+seen, mode = [], {"fail": False, "models": set(), "blood": set(), "new": None, "lab": None, "face": "calm", "vet": 0, "printed": True, "pages": None, "second": None, "order": set()}
 VOICE = dict(transcript="今天吃得比較少，早上吐了一次。", appetite="less", activity="not_mentioned", tags=["vomiting", "made_up"])
 LAB = {"is_lab_report": True, "report_date": "2026-07-22", "clinic": "Test Vets", "results": [
   dict(code="CREA", name="CREA", qualifier="", value=158, unit="umol/L", ref_low=71, ref_high=212, flag="normal"),
@@ -18,7 +18,8 @@ LAB = {"is_lab_report": True, "report_date": "2026-07-22", "clinic": "Test Vets"
 class Stub(BaseHTTPRequestHandler):
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers["content-length"]))); seen.append(b)
-        mode["models"].add(self.path.split("/")[-1].split(":")[0])
+        model = self.path.split("/")[-1].split(":")[0]; mode["models"].add(model); q = b["generationConfig"]["responseFormat"]["text"]["schema"]["properties"]
+        if "results" in q or "has_interpretation" in q: mode["blood"].add(model)
         if mode["fail"] == "main" and "3.8" in self.path: self.send_response(503); self.end_headers(); return
         if mode["fail"] is True: self.send_response(503); self.end_headers(); return
         p = b["generationConfig"]["responseFormat"]["text"]["schema"]["properties"]; imgs = [x["inlineData"]["data"] for x in b["contents"][0]["parts"] if "inlineData" in x]
@@ -119,7 +120,7 @@ try:
         mode["second"] = {**good, "report_date": "2026-08-26"}; f = post(4); ok(not f["auto_saved"], "unclear date goes to a person")
         mode["lab"] = mode["second"] = None; [api("DELETE", "/api/reports/" + q["id"]) for q in (c, e, f)]
         mode["fail"] = True; g = post(5); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.click("text=核對數值"); shot("app-ai-busy"); mode["fail"] = "main"; pg.click("text=重新讀取"); pg.locator(".result:visible").nth(1).wait_for(timeout=20000)
-        ok("小數點" in pg.inner_text("main"), "stored report read again, backup model covers an outage"); mode["fail"] = False; ok(len(mode["models"]) == 2, "two models used"); api("DELETE", "/api/reports/" + g["id"])
+        ok("小數點" in pg.inner_text("main"), "stored report read again, backup model covers an outage"); mode["fail"] = False; ok(any("lite" in m for m in mode["models"]) and len(mode["blood"]) == 2 and not any("lite" in m for m in mode["blood"]), "lighter model covers photos, never blood tests"); api("DELETE", "/api/reports/" + g["id"])
         # several files at once: one clean, one page without a date, one repeat
         pages = {1: good, 2: {**good, "report_date": None, "results": [dict(LAB["results"][0], code="ALT", name="ALT", value=40, unit="U/L", ref_low=12, ref_high=130)]}}; mode["pages"] = pages
         fs = [{"name": f"p{i}.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-page" + str(i).encode()} for i in (1, 2)] + [{"name": "again.pdf", "mimeType": "application/pdf", "buffer": data}]

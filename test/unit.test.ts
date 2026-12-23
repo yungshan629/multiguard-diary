@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { photoSigns, taps, weight, type Comparison, type Verdict } from "../src/detector.ts";
+import { photoSigns, taps, weight, type Comparison, type Verdict, faceAsk, faceScore } from "../src/detector.ts";
 import { cleanLab, doubts, normUnit } from "../src/labs.ts";
 import { analyseLogs } from "../src/state.ts";
 import { demoState } from "../src/demo.ts";
@@ -92,4 +92,13 @@ test("the vet's comments lead; only gaps and contradictions are raised", () => {
   assert.equal(run(cellsSaid, { vet_note: "not compared yet", vet_note_info: null }).known, false);
   const wrong = run(cellsSaid, { vet_info: info([["CREA", "normal"], ["PHOS", "low"], ["K", "low"]]) });
   assert.deepEqual(missed(wrong), []); assert.deepEqual(wrong.conflicts.map((c: any) => [c.x.code, c.says, c.is]), [["CREA", "normal", "high"]]);
+});
+test("face scores: hidden parts, the published cut-off, and when a person is asked", () => {
+  const f = (...v: (number | null)[]) => faceScore(Object.fromEntries(["ears", "eyes", "muzzle", "whiskers", "head"].map((k, i) => [k, v[i]])))!;
+  assert.deepEqual([f(1, 1, 1, 1, 0).sum, f(1, 1, 1, 1, 0).max, f(1, 1, 1, 1, 0).high, f(1, 1, 1, 0, 0).high], [4, 10, true, false]);
+  assert.deepEqual([f(1, 1, 1, null, null).max, f(1, 1, 1, null, null).high, f(1, 1, 1, null, 0).high], [6, true, false]); // 3/6 yes, 3/8 = 0.375 no
+  assert.equal(f(2, 2, null, null, null), null); assert.equal(faceScore({ ears: 3, eyes: "1", muzzle: 1, whiskers: 1, head: 9 }), null);
+  const calm = f(0, 0, 0, 0, 0), two = f(1, 1, 0, 0, 0), three = f(1, 1, 1, 0, 0);
+  assert.equal(faceAsk(three, []), true); assert.equal(faceAsk(two, []), false);
+  assert.equal(faceAsk(two, Array(5).fill(calm)), true); assert.equal(faceAsk(two, Array(5).fill(two)), false);
 });

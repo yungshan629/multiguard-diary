@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { type Env, HttpError } from "./env.ts";
 import { CODES } from "./labs.ts";
-import { SIGNS, type Sign, type Verdict } from "./detector.ts";
+import { FACE_PARTS, faceScore, SIGNS, type Sign, type Verdict } from "./detector.ts";
 
 export interface Media { mime: string; bytes: ArrayBuffer }
 export const TAGS = ["vomiting", "stool", "drinking", "cold", "food_change", "vet", "medication", "visitor", "away"];
@@ -174,4 +174,27 @@ export const readVetNote = async (env: Env, note: string) =>
 export async function hearVet(env: Env, audio: Media) {
   const o = await generate(env, `A cat owner repeats what a vet said about blood results. Transcribe it (Mandarin in Traditional Chinese characters, English as English), keeping numbers and test names. If there is no speech, return an empty transcript. ${DATA_ONLY}`, { type: "object", required: ["transcript"], properties: { transcript: { type: "string" } } }, [audio]);
   return { transcript: String(o.transcript ?? "").slice(0, 2000) };
+}
+
+const DOING = ["awake", "sleeping", "grooming", "eating", "vocalising", "unclear"];
+const part = (d: string) => ({ type: "string", enum: ["0", "1", "2", "cannot_see"], description: d });
+const FACE_SCHEMA = {
+  type: "object", required: ["face_visible", "image_quality", "doing", ...FACE_PARTS, "description"],
+  properties: {
+    face_visible: { type: "boolean", description: "The cat's face is turned towards the camera, not in profile or from behind" },
+    image_quality: { type: "string", enum: QUALITY }, doing: { type: "string", enum: DOING },
+    ears: part("0 facing forward; 1 slightly pulled apart; 2 rotated outwards or flattened"),
+    eyes: part("0 open; 1 partly closed; 2 squinting"),
+    muzzle: part("0 relaxed and round; 1 slightly tense; 2 tense, flattened into an ellipse"),
+    whiskers: part("0 loose and curved; 1 slightly straight or moved; 2 straight and pushed forward"),
+    head: part("0 above the shoulder line; 1 level with it; 2 below it, or chin tucked to the chest"),
+    description: { type: "string", description: "At most 40 words: what you see for each part scored 1 or 2. No diagnosis." },
+  },
+};
+/** A first look only. A usable score needs an awake, undisturbed cat facing the camera; anything else is turned away. */
+export async function readFace(env: Env, file: Media, lang: string) {
+  const o = await generate(env, `Score this cat's face with the Feline Grimace Scale. Judge each part separately, from what is visible. Use 1 when a change is present but mild or you are unsure, and cannot_see when the part is hidden. Raters like you tend to score too low, so do not round down. Write the description in ${language(lang)}. ${DATA_ONLY}`, FACE_SCHEMA, [file]);
+  const quality = pick(o.image_quality, QUALITY, "blurred"), doing = pick(o.doing, DOING, "unclear");
+  const face = o.face_visible === true && quality !== "blurred" && (doing === "awake" || doing === "unclear") ? faceScore(Object.fromEntries(FACE_PARTS.map((k) => [k, ["0", "1", "2"].includes(o[k]) ? Number(o[k]) : null]))) : null;
+  return { face_visible: o.face_visible === true, image_quality: quality, doing, face, description: String(o.description ?? "").slice(0, 400) };
 }

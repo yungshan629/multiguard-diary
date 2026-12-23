@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).parent.parent; OUT = pathlib.Path(os.environ.get("SHOTS", tempfile.mkdtemp())); OUT.mkdir(exist_ok=True, parents=True)
 PORT, BASE, PASS = 8791, "http://localhost:8791", "test-passcode-123"
-seen, mode = [], {"fail": False, "models": set(), "new": None, "lab": None, "vet": 0, "printed": True, "pages": None, "second": None, "order": set()}
+seen, mode = [], {"fail": False, "models": set(), "new": None, "lab": None, "face": "calm", "vet": 0, "printed": True, "pages": None, "second": None, "order": set()}
 VOICE = dict(transcript="今天吃得比較少，早上吐了一次。", appetite="less", activity="not_mentioned", tags=["vomiting", "made_up"])
 LAB = {"is_lab_report": True, "report_date": "2026-07-22", "clinic": "Test Vets", "results": [
   dict(code="CREA", name="CREA", qualifier="", value=158, unit="umol/L", ref_low=71, ref_high=212, flag="normal"),
@@ -30,6 +30,7 @@ class Stub(BaseHTTPRequestHandler):
             elif mode["printed"]: o = {**base, "has_interpretation": True, "author": "Dr Test", "original": "Urea is mildly increased.", "en": "Urea is a little high.", "zh": "尿素輕微偏高。", "mentions": [dict(code="BUN", name="BUN", says="high")], "follow_ups": [dict(en="Urine specific gravity", zh="尿比重")]}
             else: o = base
         elif "transcript" in p: o = VOICE if "appetite" in p else {"transcript": "醫生說腎指數高一點"}
+        elif "muzzle" in p: o = dict(face_visible=mode["face"] != "asleep", image_quality="good", doing="sleeping" if mode["face"] == "asleep" else "awake", ears="1", eyes="1", muzzle="1" if mode["face"] == "sore" else "0", whiskers="0", head="cannot_see", description="眼睛半閉。")
         elif "left" in p: o = dict(food_visible=True, left="half" if len(imgs) > 1 else "unclear", description="碗裡還有食物。")
         elif "thinner" in p:
             new = "A" if imgs[0] == mode["new"] else "B"; mode["order"].add(new)
@@ -83,11 +84,20 @@ try:
         ok(mode["order"] == {"A", "B"}, "photo order is shuffled"); ok(api("GET", "/api/state").json()["photo_signs"][0]["flagged"], "repeated change is reported")
         up(0, 20, "bowl"); ok(up(0, 21, "bowl")["observation"]["left"] == "half" and len(seen[-1]["contents"][0]["parts"]) == 3, "bowl read against the earlier photo")
         jpg = jpeg(5); jpg = jpg[:2] + b"\xff\xe1\x00\x10Exif\x00\x00GPSTEST!" + jpg[2:]
-        pg.reload(); pg.wait_for_selector(".capture"); pg.locator(".capture input").first.set_input_files({"name": "a.jpg", "mimeType": "image/jpeg", "buffer": jpg}); pg.locator("#toast", has_text="照片已儲存").wait_for(); shot("app-after-photo")
+        pg.reload(); pg.wait_for_selector(".capture"); pg.locator(".capture input").nth(1).set_input_files({"name": "a.jpg", "mimeType": "image/jpeg", "buffer": jpg}); pg.locator("#toast", has_text="照片已儲存").wait_for(); shot("app-after-photo")
         ph = api("GET", "/api/state").json()["photos"][0]; body = api("GET", ph["url"]).body(); ok(b"GPSTEST" not in body and len(body) > 500, "location data removed before upload")
 
         # blood test: read, check, correct, confirm
         pdf = pg.context.new_page(); pdf.set_content("<h1>Blood test</h1><p>CREA 158 umol/L</p>"); data = pdf.pdf() + b"%" + os.urandom(2_500_000); pdf.close()
+        # face photo: the model screens, the owner scores without seeing its numbers
+        mode["face"] = "asleep"; r = up(3, 1, "face"); ok(r["observation"]["face"] is None, "sleeping cat is not scored")
+        mode["face"] = "sore"; pg.reload(); pg.wait_for_selector(".capture"); shot("app-today"); pg.locator(".capture input").first.set_input_files({"name": "f.jpg", "mimeType": "image/jpeg", "buffer": jpg}); pg.locator(".state", has_text="表情可能有疼痛跡象").wait_for()
+        ok("3/8" not in pg.inner_text("main"), "model's score hidden until the owner scores"); pg.get_by_role("button", name="自己評分").first.click(); shot("app-face-form")
+        for x in ["往外轉", "瞇起來", "有點緊", "有點直"]: pg.get_by_role("button", name=x, exact=True).click()
+        pg.locator(".faceform .pick").nth(4).get_by_role("button", name="看不到").click(); pg.click("text=儲存我的評分"); pg.locator(".state", has_text="你評了 6/8").wait_for(); shot("app-face-high")
+        ok("今天就聯絡獸醫" in pg.inner_text("main") and "AI 評 3/8" in pg.inner_text("main"), "high owner score raises the warning")
+        fid = [q for q in api("GET", "/api/state").json()["photos"] if q["owner_face"]][0]["id"]; ok(api("PUT", "/api/photos/" + fid, data={"parts": {"ears": 2}}).status == 400, "too few parts refused")
+        pg.click("nav button:nth-child(2)"); pg.wait_for_selector("pre"); ok("6/8 (0.75)" in pg.inner_text("pre"), "owner's face score reaches the vet summary"); shot("app-face-trend")
         pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.set_input_files("#rf", {"name": "r.pdf", "mimeType": "application/pdf", "buffer": data}); pg.wait_for_selector(".result"); shot("app-review")
         ok(seen[-1]["contents"][0]["parts"][1]["inlineData"]["mimeType"] == "application/pdf", "PDF sent for reading"); ok("小數點" in pg.inner_text("main"), "lost decimal point is flagged"); ok(not pg.query_selector("main img"), "report text cannot inject HTML")
         ok(api("GET", "/api/state").json()["reports"][0]["status"] == "draft", "nothing confirmed yet")

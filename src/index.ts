@@ -1,8 +1,8 @@
 import { type Env, HttpError } from "./env.ts";
 import { login, logout, signedIn } from "./auth.ts";
 import { cleanLab, doubts, type LabRow } from "./labs.ts";
-import { comparePhotos, describeCat, hearNote, hearVet, readBowl, readReport, readVetComments, readVetNote, TAGS, type Media } from "./gemini.ts";
-import { photoSigns, type Comparison } from "./detector.ts";
+import { comparePhotos, describeCat, hearNote, hearVet, readBowl, readFace, readReport, readVetComments, readVetNote, TAGS, type Media } from "./gemini.ts";
+import { faceScore, markFaces, photoSigns, type Comparison } from "./detector.ts";
 import { addDays, analyseLogs, localDate, type Log } from "./state.ts";
 import { demoState } from "./demo.ts";
 import { deleteFile, getFile, putFile } from "./files.ts";
@@ -25,7 +25,7 @@ async function settings(env: Env): Promise<Record<string, string>> {
 async function state(env: Env) {
   const [l, s, photos, reports, results] = await Promise.all([
     logs(env), settings(env),
-    env.DB.prepare("SELECT id, date, kind, observation, comparison, error FROM photos ORDER BY date DESC, created_at DESC LIMIT 120").all<any>(),
+    env.DB.prepare("SELECT id, date, kind, observation, comparison, owner_face, error FROM photos ORDER BY date DESC, created_at DESC LIMIT 120").all<any>(),
     env.DB.prepare("SELECT id, status, report_date, clinic, error, raw_extraction, vet_info, vet_note, vet_note_info, file_key IS NOT NULL AS has_file FROM lab_reports ORDER BY report_date DESC, created_at DESC").all<any>(),
     env.DB.prepare("SELECT * FROM lab_results ORDER BY report_id, position").all<any>(),
   ]);
@@ -33,7 +33,7 @@ async function state(env: Env) {
   for (const r of results.results) (by[r.report_id] ??= []).push(r.value_si === null ? { ...r, ...siOf(r) } : r); // units learned since it was saved
   return {
     demo: false, today: localDate(env.TIMEZONE), settings: s, logs: l, ai: Boolean(env.GEMINI_API_KEY),
-    photos: photos.results.map((p) => ({ ...p, url: `/api/files/photo/${p.id}`, observation: p.observation && JSON.parse(p.observation), comparison: p.comparison && JSON.parse(p.comparison) })),
+    photos: markFaces(photos.results.map((p) => ({ ...p, url: `/api/files/photo/${p.id}`, observation: p.observation && JSON.parse(p.observation), comparison: p.comparison && JSON.parse(p.comparison), owner_face: p.owner_face && JSON.parse(p.owner_face) }))),
     photo_signs: photoSigns(photos.results.filter((p) => p.comparison && p.date >= (s.baseline_weight ?? "")).reverse().map((p) => JSON.parse(p.comparison) as Comparison)),
     reports: reports.results.map(({ raw_extraction, ...r }) => ({ ...r, has_file: Boolean(r.has_file),
       ...readingInfo(raw_extraction), vet_info: r.vet_info && JSON.parse(r.vet_info), vet_note: r.vet_note ?? "", vet_note_info: r.vet_note_info && JSON.parse(r.vet_note_info),
@@ -103,7 +103,7 @@ const load = async (env: Env, p: { file_key: string; mime: string }): Promise<Me
 };
 
 async function addPhoto(req: Request, env: Env, url: URL) {
-  const date = url.searchParams.get("date"), lang = url.searchParams.get("lang") ?? "zh", kind = url.searchParams.get("kind") === "bowl" ? "bowl" : "cat";
+  const date = url.searchParams.get("date"), lang = url.searchParams.get("lang") ?? "zh", asked = url.searchParams.get("kind") ?? "", kind = ["bowl", "face"].includes(asked) ? asked : "cat";
   if (!isDate(date) || date > addDays(localDate(env.TIMEZONE), 1)) throw new HttpError(400, "bad_date");
   const file = await upload(req, 6, "image"), id = crypto.randomUUID(), file_key = `photos/${id}.${EXT[file.mime]}`;
   await putFile(env, file_key, file.mime, file.bytes);
@@ -115,6 +115,8 @@ async function addPhoto(req: Request, env: Env, url: URL) {
       const { results } = await env.DB.prepare("SELECT file_key, mime FROM photos WHERE date = ? AND kind = 'bowl' AND id <> ? ORDER BY created_at DESC LIMIT 2").bind(date, id).all<{ file_key: string; mime: string }>();
       const earlier = (await Promise.all(results.reverse().map((p) => load(env, p)))).filter((p) => p !== null);
       observation = await readBowl(env, [...earlier, file], lang);
+    } else if (kind === "face") {
+      observation = await readFace(env, file, lang);
     } else {
       observation = await describeCat(env, file, lang);
       if (observation.cat_visible && observation.image_quality === "good") {
@@ -264,6 +266,13 @@ async function api(req: Request, env: Env): Promise<Response> {
     case "POST photos": return Response.json(await addPhoto(req, env, url));
     // The recording is read once and never stored; the owner checks the text before saving it.
     case "POST voice": { const audio = await upload(req, 5, "audio"); return Response.json(b === "vet" ? await hearVet(env, audio) : await hearNote(env, audio)); }
+    case "PUT photos": { // the owner's own scores for a face photo
+      const face = faceScore((await json()).parts);
+      if (!face) throw new HttpError(400, "bad_face");
+      const done = await env.DB.prepare("UPDATE photos SET owner_face = ? WHERE id = ? AND kind = 'face'").bind(JSON.stringify(face), b ?? "").run();
+      if (!done.meta.changes) throw new HttpError(404, "not_found");
+      break;
+    }
     case "DELETE photos": await remove(env, "photos", b); break;
     case "POST reports": return Response.json(b ? await rereadReport(env, b) : await addReport(req, env));
     case "POST vet": await rereadVet(env, b); break;

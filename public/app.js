@@ -38,6 +38,34 @@ async function shrink(file, max, q) {
   return new Promise((ok) => c.toBlob(ok, "image/jpeg", q));
 }
 
+/* ---------- face ---------- */
+const PARTS = ["ears", "eyes", "muzzle", "whiskers", "head"], FACE_ICON = "M5 11V4l5 3h4l5-3v7c0 5-3 9-7 9s-7-4-7-9M9 12v1M15 12v1M11 16h2";
+let faceDraft = null; // { id, parts } while the owner is scoring a photo
+const inTen = (f) => `${f.sum}/${f.max}`;
+/** The owner scores without seeing the model's numbers, so the two stay independent. */
+function faceForm(p) {
+  if (faceDraft?.id !== p.id) return null;
+  const n = PARTS.filter((k) => faceDraft.parts[k] !== undefined).length, seen = PARTS.filter((k) => faceDraft.parts[k] != null).length;
+  return h("form", { className: "faceform", onsubmit: act(async (b) => { b.textContent = t.saving; await api("PUT", "photos/" + p.id, { parts: faceDraft.parts }); faceDraft = null; }) }, h("p", { className: "muted" }, t.faceHow, " ", h("a", { href: "https://www.felinegrimacescale.com", target: "_blank", rel: "noopener" }, t.faceManual)),
+    PARTS.map((k) => h("div", {}, h("p", { className: "lab" }, t["fp_" + k]), h("div", { className: "pick" }, [0, 1, 2, null].map((v) => h("button", { type: "button", "aria-pressed": String(faceDraft.parts[k] === v), onclick: () => { faceDraft.parts[k] = v; const y = scrollY; render(); scrollTo(0, y); } }, v === null ? t.fp_hidden : t[`fp_${k}_${v}`]))))),
+    n === 5 && seen < 3 && h("p", { className: "muted" }, t.faceFew), h("div", { className: "actions" }, h("button", { className: "btn", disabled: n < 5 || seen < 3 }, t.faceSave), h("button", { type: "button", className: "link", onclick: () => { faceDraft = null; render(); } }, t.cancel)));
+}
+function faceResult(p) {
+  const o = p.observation, ai = o?.face, mine = p.owner_face, begin = () => { faceDraft = { id: p.id, parts: {} }; const y = scrollY; render(); scrollTo(0, y); };
+  const why = !o || ai ? null : !o.face_visible ? t.faceTurn : ["sleeping", "grooming", "eating", "vocalising"].includes(o.doing) ? t["face_" + o.doing] : t.faceUnclear;
+  return [mine ? h("div", { className: "state " + (mine.high ? "trend_down" : "") }, h("b", { "aria-hidden": "true" }, mine.high ? "!" : "✓"), h("span", {}, mine.high ? t.faceHigh(inTen(mine)) : t.faceLow(inTen(mine)))) : p.ask ? h("div", { className: "state soft_check" }, h("b", { "aria-hidden": "true" }, "?"), h("span", {}, t.faceAsk)) : h("p", {}, why ?? (ai ? t.faceQuiet : t.faceNoAi)),
+    mine && ai && h("p", { className: "muted" }, t.faceBoth(inTen(ai)), o.description && " " + o.description), !S.demo && faceDraft?.id !== p.id && (!why || mine) && h("button", { type: "button", className: p.ask && !mine ? "btn" : "link", onclick: begin }, mine ? t.faceAgain : t.faceScoreIt), faceForm(p)];
+}
+function faceView() {
+  const all = S.photos.filter((p) => p.kind === "face"), ai = all.filter((p) => p.observation?.face && p.date > cut()).reverse(), both = all.filter((p) => p.owner_face && p.observation?.face), last = all.find((p) => p.owner_face || p.observation?.face), v = (f) => (f.sum / f.max) * 10;
+  // One photo a day is plenty for the chart; the last of a day wins.
+  const pts = [...new Map(ai.map((p) => [p.date, p])).values()].map((p) => ({ d: p.date, v: v(p.observation.face), out: !!p.owner_face?.high, tip: [fmtFull(p.date), t.faceAi + inTen(p.observation.face), p.owner_face && t.faceYou + inTen(p.owner_face)].filter(Boolean).join("\n") }));
+  const diff = both.length >= 5 ? both.reduce((a, p) => a + v(p.observation.face) - v(p.owner_face), 0) / both.length : null;
+  return h("section", { className: "panel" }, h("h2", { className: "verdict" }, t.faceTitle), last ? photoRow(last) : h("p", {}, t.faceNone),
+    pts.length > 1 && h("div", {}, plot({ pts, zero: true, threshold: 4, dots: true, H: 150, fmtDate, label: t.faceTitle }), legend(key("l1", t.faceLine), key("thr", t.faceCut))),
+    diff !== null && h("p", { className: "muted" }, t.faceDiff(both.length, Math.abs(diff).toFixed(1), diff < 0)), h("p", { className: "muted" }, t.faceLimit), all.some((p) => p !== last) && h("details", {}, h("summary", {}, t.facePhotos), all.filter((p) => p !== last).slice(0, 14).map(photoRow)));
+}
+
 /* ---------- today ---------- */
 const icon = (d) => s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d }));
 const CAM = "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7", MIC = "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 11a7 7 0 0 0 14 0M12 18v3", BOWL = "M3 11h18l-3 8H6zM8 7c0-2 2-1 2-3M13 7c0-2 2-1 2-3", STOP = "M7 7h10v10H7z";
@@ -49,7 +77,7 @@ function weightDue() {
   if (w.n < 3) return t.weighFirst(w.n + 1); const gap = Math.round((Date.parse(logDate) - Date.parse(last)) / 864e5); return gap >= 7 ? t.weighWeekly(gap) : null;
 }
 async function sendPhoto(file, kind) {
-  if (!file) return; busy = kind === "bowl" ? t.readingBowl : t.reading; render();
+  if (!file) return; busy = kind === "bowl" ? t.readingBowl : kind === "face" ? t.readingFace : t.reading; render();
   try { const r = await api("POST", `photos?date=${logDate}&kind=${kind}&lang=${lang}`, await shrink(file, 1280, 0.82), "image/jpeg"); await load(); toast(r.error ? t.photoFail + err(r.error) : t.photoSaved, 5000); } catch (x) { toast(err(x.message), 6000); }
   busy = ""; render();
 }
@@ -87,7 +115,8 @@ function logView() {
   const weightBox = h("div", {}, h("label", { htmlFor: "w" }, t.weight), due && h("p", { className: "muted" }, due), h("div", { className: "unit" }, h("input", { id: "w", type: "number", inputMode: "decimal", step: "0.01", min: "0.3", max: "20", value: draft.weight, oninput: (e) => (draft.weight = e.target.value) }), h("span", {}, "kg")));
   return [
     h("section", { className: "panel" },
-      h("div", { className: "capture" }, file("cat", t.shootCat, CAM, ""), h("button", { type: "button", className: rec ? "rec" : "", disabled: !!busy, onclick: record }, icon(rec ? STOP : MIC), rec ? t.stopRec : t.startRec), file("bowl", t.shootBowl, BOWL, "quiet")),
+      h("div", { className: "capture" }, file("face", t.shootFace, FACE_ICON, ""), h("button", { type: "button", className: rec ? "rec" : "", disabled: !!busy, onclick: record }, icon(rec ? STOP : MIC), rec ? t.stopRec : t.startRec), file("cat", t.shootCat, CAM, "quiet"), file("bowl", t.shootBowl, BOWL, "quiet")),
+      !today.some((p) => p.kind === "face") && h("p", { className: "muted" }, t.faceTip),
       rec && h("p", { className: "busy", role: "status" }, t.recording), busy && h("p", { className: "busy", role: "status" }, busy), !S.ai && h("p", { className: "muted" }, t.noAiToday),
       today.map(photoRow)),
     h("form", { className: "panel", onsubmit: act(async (b) => { b.textContent = t.saving; await api("PUT", "logs/" + logDate, { appetite: draft.appetite, activity: draft.activity, note: draft.note, tags: [...draft.tags], weight_kg: draft.weight }); draft = null; }) },
@@ -136,6 +165,8 @@ function tapView(m) {
 }
 const sep = () => (lang === "zh" ? "，" : ". ");
 function photoRow(p) {
+  if (p.kind === "face") return h("div", { className: "photo" + (faceDraft?.id === p.id ? " scoring" : "") }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: t.facePhoto, loading: "lazy" })),
+    h("div", {}, h("b", {}, `${fmtFull(p.date)}${sep()}${t.facePhoto}`), p.error && h("p", { className: "muted" }, err(p.error)), faceResult(p), !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => api("DELETE", "photos/" + p.id)) }, t.remove)));
   const o = p.observation, c = p.comparison, changed = c?.comparable ? Object.entries(c.signs).filter(([, v]) => v === "now").map(([k]) => t["sign_" + k]) : [];
   const head = !o ? null : p.kind === "bowl" ? (o.food_visible ? t["left_" + o.left] : t.noBowl) : o.cat_visible ? [t["p_" + o.posture], o.image_quality !== "good" && t["q_" + o.image_quality]].filter(Boolean).join(sep()) : t.noCat;
   return h("div", { className: "photo" }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("img", { src: p.url, alt: o?.description || t.photo, loading: "lazy" })),
@@ -145,11 +176,11 @@ function photoRow(p) {
       !S.demo && h("button", { type: "button", className: "btn danger", onclick: twice(() => api("DELETE", "photos/" + p.id)) }, t.remove)));
 }
 function photosView() {
-  const cats = S.photos.filter((p) => p.kind !== "bowl"), hit = S.photo_signs.filter((x) => x.flagged), n = Math.max(0, ...S.photo_signs.map((x) => x.of)), now = cats.find((p) => p.comparison?.comparable), ref = now && cats.find((p) => p.id === now.comparison.ref_id);
+  const cats = S.photos.filter((p) => p.kind === "cat"), hit = S.photo_signs.filter((x) => x.flagged), n = Math.max(0, ...S.photo_signs.map((x) => x.of)), now = cats.find((p) => p.comparison?.comparable), ref = now && cats.find((p) => p.id === now.comparison.ref_id);
   return h("section", { className: "panel" }, h("h2", { className: "verdict" }, hit.length ? t.ph_change(hit.map((x) => t["sign_" + x.sign]).join(lang === "zh" ? "、" : ", ")) : n ? t.ph_same : t.ph_wait),
     h("div", { className: "state " + (hit.length ? "soft_check" : "") }, h("b", { "aria-hidden": "true" }, hit.length ? "?" : n ? "✓" : "…"), h("span", {}, hit.length ? hit.map((x) => t.ph_hits(t["sign_" + x.sign], x.hits, x.of)).join(" ") + " " + t.ph_care : n ? t.ph_sameHelp(n) : t.ph_waitHelp)),
     ref && h("div", { className: "pair" }, [[ref, t.refPhoto], [now, t.newPhoto]].map(([p, l]) => h("figure", {}, h("img", { src: p.url, alt: l, loading: "lazy" }), h("figcaption", {}, `${l}${lang === "zh" ? "：" : ": "}${fmtFull(p.date)}`)))),
-    cats.length ? h("details", {}, h("summary", {}, t.allPhotos), S.photos.slice(0, 30).map(photoRow)) : null);
+    cats.length ? h("details", {}, h("summary", {}, t.allPhotos), S.photos.filter((p) => p.kind !== "face").slice(0, 30).map(photoRow)) : null);
 }
 function vetText() {
   const E = T.en, out = [`${S.settings.cat_name || "Cat"}: home records to ${fmtFull(S.today, "en")}`], D = (d) => fmtFull(d, "en"), since = new Date(Date.parse(S.today) - 30 * 864e5).toISOString().slice(0, 10);
@@ -158,6 +189,7 @@ function vetText() {
   if (S.analysis.weight.status === "trend_down") out.push(`Weight has been drifting down since about ${D(S.analysis.weight.onset_date)}.`);
   for (const m of ["appetite", "activity"]) { const r = S.logs.filter((l) => l[m] != null && l.date > since); if (r.length) out.push(`${m === "appetite" ? "\n" : ""}${E["m_" + m]}, last 30 days: less than usual on ${r.filter((l) => l[m] <= 1).length} of ${r.length} recorded days${m === "appetite" ? `, almost nothing on ${r.filter((l) => l[m] === 0).length}` : ""}.`); }
   const signs = S.photo_signs.filter((x) => x.flagged); if (signs.length) out.push(`\nPhotos (AI comparison with an earlier photo, not validated): ${signs.map((x) => `${E["sign_" + x.sign].toLowerCase()} in ${x.hits} of ${x.of}`).join("; ")}.`);
+  const faces = S.photos.filter((p) => p.owner_face && p.date > since); if (faces.length) out.push(`\nFace, scored by me with the Feline Grimace Scale (above 0.39 suggests pain), last 30 days:`, ...faces.slice(0, 10).map((p) => `- ${D(p.date)}: ${inTen(p.owner_face)} (${(p.owner_face.sum / p.owner_face.max).toFixed(2)})`));
   const ev = S.logs.filter((l) => l.date > since && (l.note || l.tags.length)).slice(-10); if (ev.length) out.push("\nOwner's notes, last 30 days:", ...ev.map((l) => `- ${D(l.date)}: ${[l.note, l.tags.map((x) => E["t_" + x].toLowerCase()).join(", ")].filter(Boolean).join(" / ")}`));
   const r = S.reports.filter((x) => x.status === "confirmed")[0], day = r ? S.reports.filter((x) => x.status === "confirmed" && x.report_date === r.report_date) : []; if (r) out.push(`\nLatest blood test: ${D(r.report_date)}${r.clinic ? ", " + r.clinic : ""}`, ...day.flatMap((x) => x.results).map((x) => `- ${x.name}: ${x.qualifier}${x.value} ${x.unit}${x.ref_low != null || x.ref_high != null ? ` (ref ${x.ref_low ?? ""}-${x.ref_high ?? ""})` : ""}${oor(x) ? " outside range" : ""}`));
   const c = labNotes(), v = c?.vet;
@@ -172,7 +204,7 @@ function vetText() {
 }
 function trendsView() {
   const txt = vetText();
-  return [h("div", { className: "chips gap" }, [[30, t.last30], [90, t.last90], [0, t.all]].map(([n, l]) => h("button", { "aria-pressed": String(range === n), onclick: () => { range = n; render(); } }, l))), weightView(), photosView(), tapView("appetite"), tapView("activity"),
+  return [h("div", { className: "chips gap" }, [[30, t.last30], [90, t.last90], [0, t.all]].map(([n, l]) => h("button", { "aria-pressed": String(range === n), onclick: () => { range = n; render(); } }, l))), weightView(), faceView(), photosView(), tapView("appetite"), tapView("activity"),
     h("section", { className: "panel" }, h("h2", {}, t.vetSummary), h("p", { className: "muted" }, t.vetHelp), h("pre", { lang: "en" }, txt), h("button", { className: "btn alt", onclick: async () => { try { await navigator.clipboard.writeText(txt); toast(t.copied); } catch { toast(t.e_other); } } }, t.copy))];
 }
 
@@ -298,7 +330,7 @@ function signin(e) {
   const p = h("input", { id: "pc", type: "password", autocomplete: "current-password", required: true });
   return h("form", { className: "signin", onsubmit: act(() => api("POST", "login", { passcode: p.value }), "") }, h("div", { className: "panel" }, h("h1", {}, "MultiGuard Diary"), h("p", { className: "muted" }, e ? err(e) : t.signinHelp), h("div", {}, h("label", { htmlFor: "pc" }, t.passcode), p), h("div", { className: "actions" }, h("button", { className: "btn" }, t.signin), h("a", { href: "/demo" }, t.openDemo))));
 }
-function go(x) { if (rec) return; vetDraft = null; labDate = null; tab = x; reviewing = null; render(); scrollTo(0, 0); }
+function go(x) { if (rec) return; vetDraft = null; labDate = null; faceDraft = null; tab = x; reviewing = null; render(); scrollTo(0, 0); }
 let bootError = null;
 function render() {
   t = T[lang]; document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";

@@ -59,3 +59,30 @@ export function photoSigns(comparisons: Comparison[]) {
     return { sign, hits, of: seen.length, flagged: hits >= PHOTO_HITS };
   });
 }
+
+/**
+ * Feline Grimace Scale: five parts of the face, 0-2 each, divided by the most the visible parts could reach.
+ * Above 0.39 the scale's authors advise pain relief (Evangelista et al. 2019). Made for acute pain, scored by people.
+ */
+export const FACE_PARTS = ["ears", "eyes", "muzzle", "whiskers", "head"] as const;
+export type FaceScore = { parts: Record<string, number | null>; sum: number; max: number; high: boolean };
+export function faceScore(raw: unknown): FaceScore | null {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const parts = Object.fromEntries(FACE_PARTS.map((k) => [k, o[k] === 0 || o[k] === 1 || o[k] === 2 ? (o[k] as number) : null])), seen = Object.values(parts).filter((v) => v !== null) as number[];
+  if (seen.length < 3) return null; // the original study dropped photos with more than two parts out of sight
+  const sum = seen.reduce((a, b) => a + b, 0), max = seen.length * 2;
+  return { parts, sum, max, high: sum / max > 0.39 };
+}
+/**
+ * Should a person look? General AI models, Gemini included, score this scale too low (Sci Rep 2025), so we ask
+ * from 0.3, one point early, or when the score is 0.2 above this cat's own usual. `earlier`: past AI scores.
+ */
+export function faceAsk(now: FaceScore, earlier: FaceScore[]) {
+  const v = now.sum / now.max, past = earlier.slice(-14).map((f) => f.sum / f.max).sort((a, b) => a - b), usual = past.length >= 5 ? past[past.length >> 1] : null;
+  return v >= 0.3 - 1e-9 || (usual !== null && v - usual >= 0.2 - 1e-9);
+}
+/** Adds `ask` to face photos. Expects newest first, as the page lists them. */
+export function markFaces<P extends { kind: string; observation: any }>(photos: P[]): (P & { ask: boolean })[] {
+  const past: FaceScore[] = [];
+  return [...photos].reverse().map((p) => { const f: FaceScore | null = p.kind === "face" ? p.observation?.face ?? null : null, ask = f ? faceAsk(f, past) : false; if (f) past.push(f); return { ...p, ask }; }).reverse();
+}

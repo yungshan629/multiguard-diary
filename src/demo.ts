@@ -1,7 +1,7 @@
 // Synthetic data for the public demo. The cat, clinics and every number here are invented.
 import { analyseLogs, addDays, type Log } from "./state.ts";
 import { cleanLab } from "./labs.ts";
-import { photoSigns, type Verdict } from "./detector.ts";
+import { faceScore, markFaces, photoSigns, type Verdict } from "./detector.ts";
 
 function rng(seed: number) {
   const u = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -47,10 +47,15 @@ export function demoState(today: string) {
   });
   const photos = [shot(2, "now", "Tabby cat on a blue cushion, paws tucked under."), shot(9, "now", "Tabby cat on a blue cushion, eyes half open."), shot(16, "same", "Tabby cat resting, seen from the side."),
     shot(24, "now", "Tabby cat on a blue cushion."), shot(60, "same", "Tabby cat on a blue cushion, looking to the left."), shot(181, null, "Tabby cat resting on a blue cushion with paws tucked under.")];
+  const face = (ago: number, ai: number[], owner: number[] | null) => {
+    const f = (v: number[]) => faceScore({ ears: v[0], eyes: v[1], muzzle: v[2], whiskers: v[3], head: v[4] });
+    return { id: `f${ago}`, date: addDays(today, -ago), kind: "face", url: "/demo-face.svg", error: null, comparison: null, owner_face: owner && f(owner), observation: { face_visible: true, image_quality: "good", doing: "awake", face: f(ai), description: ai[1] ? "Eyes partly closed, ears slightly apart." : "Ears forward, eyes open." } };
+  };
+  const faces = [face(0, [0, 0, 0, 0, 0], null), face(1, [0, 0, 0, 0, 0], null), face(3, [1, 1, 0, 1, 0], [1, 1, 0, 0, 0]), face(4, [0, 1, 0, 0, 0], null), face(6, [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]), face(8, [0, 0, 0, 0, 0], null), face(11, [0, 1, 0, 0, 0], null)];
   const settings = { cat_name: "Mochi", ref_weight: "4.62" };
   return {
     demo: true, today, settings, logs, ai: false,
-    photos, photo_signs: photoSigns([...photos].reverse().flatMap((p) => (p.comparison ? [p.comparison] : []))),
+    photos: markFaces([...faces, ...photos.map((p) => ({ ...p, owner_face: null }))].sort((a, b) => (a.date < b.date ? 1 : -1))), photo_signs: photoSigns([...photos].reverse().flatMap((p) => (p.comparison ? [p.comparison] : []))),
     reports: [latest, rep(118, "Harbour Vets (invented)", si(171, 11.0, 1.44, 4.3, 38)), rep(260, "Clinic A (invented)", old(1.8, 29, 4.3, 4.4, 36)), rep(410, "Clinic A (invented)", old(1.7, 28, 4.1, 4.5, 40))],
     analysis: analyseLogs(logs, settings),
   };

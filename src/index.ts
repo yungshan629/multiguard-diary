@@ -1,6 +1,6 @@
 import { type Env, HttpError } from "./env.ts";
 import { login, logout, signedIn } from "./auth.ts";
-import { cleanLab, type LabRow } from "./labs.ts";
+import { cleanLab, doubts, type LabRow } from "./labs.ts";
 import { comparePhotos, describeCat, hearNote, readBowl, readReport, TAGS, type Media } from "./gemini.ts";
 import { photoSigns, type Comparison } from "./detector.ts";
 import { addDays, analyseLogs, localDate, type Log } from "./state.ts";
@@ -36,12 +36,17 @@ async function state(env: Env) {
     photos: photos.results.map((p) => ({ ...p, url: `/api/files/photo/${p.id}`, observation: p.observation && JSON.parse(p.observation), comparison: p.comparison && JSON.parse(p.comparison) })),
     photo_signs: photoSigns(photos.results.filter((p) => p.comparison && p.date >= (s.baseline_weight ?? "")).reverse().map((p) => JSON.parse(p.comparison) as Comparison)),
     reports: reports.results.map(({ raw_extraction, ...r }) => ({ ...r, has_file: Boolean(r.has_file),
+      ...readingInfo(raw_extraction),
       results: r.status === "draft" ? draftRows(raw_extraction) : by[r.id] ?? [] })),
     analysis: analyseLogs(l, s),
   };
 }
-const draftRows = (raw: string | null): LabRow[] =>
-  raw ? (JSON.parse(raw).results ?? []).slice(0, 80).map(cleanLab).filter((x: LabRow | null) => x !== null) : [];
+const readingInfo = (raw: string | null) => { const o = raw ? JSON.parse(raw) : null; return { auto: o?.auto_saved === true, unverified: o?.unverified === true, missed: o?.missed ?? [] }; };
+const cleanRows = (raw: any): LabRow[] => (Array.isArray(raw?.results) ? raw.results : []).slice(0, 80).map(cleanLab).filter((x: LabRow | null) => x !== null);
+const draftRows = (raw: string | null): LabRow[] => {
+  const o = raw ? JSON.parse(raw) : null;
+  return cleanRows(o).map((r, i) => ({ ...r, warnings: o.doubts?.[i] ?? r.warnings }));
+};
 
 /** Updates only the fields that were sent, so a single tap never overwrites the rest of the day. */
 async function saveLog(env: Env, date: string, b: any) {
@@ -137,18 +142,39 @@ async function addReport(req: Request, env: Env) {
     await putFile(env, file_key, file.mime, file.bytes);
     await env.DB.prepare("INSERT INTO lab_reports (id, sha256, file_key, mime, status, created_at) VALUES (?,?,?,?,'draft',?)").bind(id, sha, file_key, file.mime, new Date().toISOString()).run();
   }
-  let raw: any = null, error: string | null = null;
+  let raw: any = null, error: string | null = null, rows: LabRow[] = [];
   try {
-    raw = await readReport(env, file);
-    if (!raw.is_lab_report || !Array.isArray(raw.results) || !raw.results.length) error = "not_a_report";
+    const [first, second] = await Promise.allSettled([readReport(env, file, 1), readReport(env, file, 2)]);
+    if (first.status === "rejected") throw first.reason;
+    raw = first.value; rows = cleanRows(raw);
+    if (!raw.is_lab_report || !rows.length) error = "not_a_report";
+    const again = second.status === "fulfilled" ? cleanRows(second.value) : [];
+    raw.unverified = second.status === "rejected"; // only one reading: a person checks everything
+    if (second.status === "fulfilled") {
+      if (second.value.report_date !== raw.report_date) raw.report_date = null; // the date places the point on the chart
+      const { results } = await env.DB.prepare("SELECT r.code, r.value_si FROM lab_results r JOIN lab_reports p ON p.id = r.report_id WHERE p.status = 'confirmed' AND r.value_si IS NOT NULL AND r.code <> 'OTHER' ORDER BY p.report_date").all<{ code: string; value_si: number }>();
+      const d = doubts(rows, again, Object.fromEntries(results.map((x) => [x.code, x.value_si])));
+      raw.doubts = d.perRow; raw.missed = d.missed;
+      // A row the cleaner had to drop had no usable number, so it cannot pass unseen.
+      if (rows.length < raw.results.length) raw.missed.push(...raw.results.filter((x: any) => !cleanLab(x)).map((x: any) => text(x?.name, 60) || "?"));
+    }
   } catch (e) { error = errCode(e); }
-  await env.DB.prepare("UPDATE lab_reports SET raw_extraction = ?, error = ?, report_date = ?, clinic = ? WHERE id = ?")
-    .bind(raw && JSON.stringify(raw), error, isDate(raw?.report_date) ? raw.report_date : null, text(raw?.clinic, 100), id).run();
-  return { id, error };
+  const date = isDate(raw?.report_date) && raw.report_date <= localDate(env.TIMEZONE) ? raw.report_date : null, clinic = text(raw?.clinic, 100);
+  const clean = !error && !!date && !raw.unverified && !raw.missed.length && raw.doubts.every((w: string[]) => !w.length);
+  if (clean) raw.auto_saved = true;
+  await env.DB.prepare("UPDATE lab_reports SET raw_extraction = ?, error = ?, report_date = ?, clinic = ? WHERE id = ?").bind(raw && JSON.stringify(raw), error, date, clinic, id).run();
+  if (clean) await saveReport(env, id, { report_date: date, clinic, results: rows });
+  return { id, error, auto_saved: clean };
 }
 
-/** Saves the values the owner has checked. Nothing from the model reaches a chart before this. */
 async function confirmReport(env: Env, id: string, b: any) {
+  const saved = await saveReport(env, id, b);
+  await env.DB.prepare("UPDATE lab_reports SET raw_extraction = json_remove(raw_extraction, '$.auto_saved') WHERE id = ? AND raw_extraction IS NOT NULL").bind(saved.id).run();
+  return saved;
+}
+
+/** Puts values on the charts: after the owner confirms them, or directly when two readings agree and nothing looks unusual. */
+async function saveReport(env: Env, id: string, b: any) {
   if (!isDate(b.report_date) || b.report_date > addDays(localDate(env.TIMEZONE), 1)) throw new HttpError(400, "bad_date");
   const rows = (Array.isArray(b.results) ? b.results : []).slice(0, 80).map(cleanLab);
   if (!rows.length || rows.includes(null)) throw new HttpError(400, "bad_result");

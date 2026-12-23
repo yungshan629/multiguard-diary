@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).parent.parent; OUT = pathlib.Path(os.environ.get("SHOTS", tempfile.mkdtemp())); OUT.mkdir(exist_ok=True, parents=True)
 PORT, BASE, PASS = 8791, "http://localhost:8791", "test-passcode-123"
-seen, mode = [], {"fail": False, "new": None, "order": set()}
+seen, mode = [], {"fail": False, "new": None, "lab": None, "second": None, "order": set()}
 VOICE = dict(transcript="今天吃得比較少，早上吐了一次。", appetite="less", activity="not_mentioned", tags=["vomiting", "made_up"])
 LAB = {"is_lab_report": True, "report_date": "2026-07-22", "clinic": "Test Vets", "results": [
   dict(code="CREA", name="CREA", qualifier="", value=158, unit="umol/L", ref_low=71, ref_high=212, flag="normal"),
@@ -20,7 +20,7 @@ class Stub(BaseHTTPRequestHandler):
         b = json.loads(self.rfile.read(int(self.headers["content-length"]))); seen.append(b)
         if mode["fail"]: self.send_response(500); self.end_headers(); return
         p = b["generationConfig"]["responseFormat"]["text"]["schema"]["properties"]; imgs = [x["inlineData"]["data"] for x in b["contents"][0]["parts"] if "inlineData" in x]
-        if "results" in p: o = LAB
+        if "results" in p: o = mode["lab"] or LAB; o = mode["second"] if mode["second"] and "last row" in b["contents"][0]["parts"][0]["text"] else o
         elif "transcript" in p: o = VOICE
         elif "left" in p: o = dict(food_visible=True, left="half" if len(imgs) > 1 else "unclear", description="碗裡還有食物。")
         elif "thinner" in p:
@@ -83,8 +83,8 @@ try:
         pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.set_input_files("#rf", {"name": "r.pdf", "mimeType": "application/pdf", "buffer": data}); pg.wait_for_selector(".result"); shot("app-review")
         ok(seen[-1]["contents"][0]["parts"][1]["inlineData"]["mimeType"] == "application/pdf", "PDF sent for reading"); ok("小數點" in pg.inner_text("main"), "lost decimal point is flagged"); ok(not pg.query_selector("main img"), "report text cannot inject HTML")
         ok(api("GET", "/api/state").json()["reports"][0]["status"] == "draft", "nothing confirmed yet")
-        k = pg.locator(".result").nth(2).locator("input").nth(1); k.fill("4.1"); pg.click("button.btn:not([type=button])"); pg.locator("#toast", has_text="已儲存").wait_for()
-        r = api("GET", "/api/state").json()["reports"][0]; ok(r["status"] == "confirmed" and r["results"][2]["value_si"] == 4.1 and r["results"][3]["qualifier"] == "<", "corrected values saved")
+        ok(pg.locator(".result:visible").count() == 2 and "其他 2 項" in pg.inner_text("main"), "only the two doubtful values are shown"); k = pg.locator(".result:visible").nth(1).locator("input").nth(1); k.fill("4.1"); pg.click("button.btn:not([type=button])"); pg.locator("#toast", has_text="已儲存").wait_for()
+        r = api("GET", "/api/state").json()["reports"][0]; ok(r["status"] == "confirmed" and r["results"][2]["value_si"] == 4.1 and r["results"][3]["qualifier"] == "<" and not r["auto"], "corrected values saved, hidden rows kept")
         ok(api("GET", "/api/files/report/" + r["id"]).body() == data, "original PDF round-trips")
         ok(api("POST", "/api/reports", headers={"content-type": "application/pdf"}, data=data).json().get("duplicate") is True, "same file is not added twice")
         ok(api("POST", "/api/reports", headers={"content-type": "application/pdf"}, data=b"<html>").status == 415, "disguised file refused")
@@ -92,6 +92,13 @@ try:
         ok(api("PUT", "/api/reports/new", data={"report_date": "2026-02-02", "clinic": "Clinic A", "results": [dict(name="CREAT", value=2.3, unit="mg/dL"), dict(name="BUN", value=34, unit="mg/dL")]}).ok, "manual entry")
         mode["fail"] = True; x = api("POST", "/api/reports", headers={"content-type": "application/pdf"}, data=data + b"\n").json(); ok(x["error"] == "ai_failed", "AI failure reported, file kept")
         mode["fail"] = False; y = api("POST", "/api/reports", headers={"content-type": "application/pdf"}, data=data + b"\n").json(); ok(y["id"] == x["id"] and not y["error"], "same file can be retried"); api("DELETE", "/api/reports/" + x["id"])
+        # clean report saves itself; one differing digit does not
+        good = {**LAB, "report_date": "2026-08-20", "results": [dict(LAB["results"][0], value=161), dict(LAB["results"][2], value=4.2)]}; mode["lab"] = good
+        post = lambda n: api("POST", "/api/reports", headers={"content-type": "application/pdf"}, data=data + b"\n" * n).json()
+        c = post(2); cr = [q for q in api("GET", "/api/state").json()["reports"] if q["id"] == c["id"]][0]; ok(c["auto_saved"] and cr["status"] == "confirmed" and cr["auto"] and len(cr["results"]) == 2, "clean report is saved without review")
+        mode["second"] = {**good, "results": [dict(good["results"][0], value=151), good["results"][1]]}; e = post(3); er = [q for q in api("GET", "/api/state").json()["reports"] if q["id"] == e["id"]][0]; ok(not e["auto_saved"] and er["results"][0]["warnings"] == ["disagree"] and er["results"][1]["warnings"] == [], "a digit read differently goes to a person")
+        mode["second"] = {**good, "report_date": "2026-08-26"}; f = post(4); ok(not f["auto_saved"], "unclear date goes to a person")
+        mode["lab"] = mode["second"] = None; [api("DELETE", "/api/reports/" + q["id"]) for q in (c, e, f)]
         ok(len(api("GET", "/api/state").json()["reports"]) == 2, "report deleted"); pg.reload(); pg.wait_for_selector("nav"); pg.click("nav button:nth-child(3)"); pg.wait_for_selector(".multiples svg"); shot("app-labs")
         # three days, then weekly weights with a decline, then the daily job
         for i, ago in enumerate([100, 99, 98] + list(range(91, 0, -7))): api("PUT", f"/api/logs/{t0 - dt.timedelta(days=ago)}", data={"weight_kg": round(4.4 + [.03, -.04, .01, .05, -.02][i % 5] - max(0, i - 6) * .03, 2)})

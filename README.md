@@ -28,7 +28,7 @@ The app uses a more sensitive threshold. It notices a 0.5% weekly loss after a m
 - **Photos are compared blind.** The model sees the reference and the new photo in random order and is not told which is newer, so it cannot lean towards "got worse". It may answer "cannot tell". A sign is reported only when it shows in 3 of the last 5 comparable photos, with both pictures side by side.
 - **Voice fills the form; a person saves it.** Speech becomes a transcript and suggested answers. Nothing is stored until the owner confirms, and the recording is never kept.
 - **No calories.** Estimating them from a photo is unreliable, and weight already shows the outcome. Bowl photos are used only to judge how much was left.
-- **A person confirms every lab value.** Unknown units, probable decimal slips and high/low flags that contradict the printed range are marked for review. mg/dL and SI reports become comparable.
+- **People check only the lab values in doubt.** Each report is read twice, in different orders. It is saved without review only when both readings match and no result has an unknown unit, an implausible size, a contradictory high/low flag, a value outside the printed range, or a two-fold change since the last test. Two readings by the same model can still share a mistake, so the original file, the first reading and an automatic-save mark are kept for measuring the error rate. mg/dL and SI reports become comparable.
 - **Missing is not normal.** Days without a record are skipped, never counted as fine.
 - **"Than usual" can drift.** Owners get used to a new normal, which is why weight and photos use a fixed reference and are shown separately.
 

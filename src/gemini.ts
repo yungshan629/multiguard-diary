@@ -73,11 +73,19 @@ const VOICE_SCHEMA = {
   },
 };
 
+// The same file is often sent twice in one request; encode it once.
+const encoded = new WeakMap<ArrayBuffer, string>();
+function base64(bytes: ArrayBuffer) {
+  let s = encoded.get(bytes);
+  if (s === undefined) encoded.set(bytes, (s = Buffer.from(bytes).toString("base64")));
+  return s;
+}
+
 async function generate(env: Env, prompt: string, schema: object, files: Media[]): Promise<any> {
   if (!env.GEMINI_API_KEY) throw new HttpError(503, "no_ai_key");
   const rest = JSON.stringify({ generationConfig: { responseFormat: { text: { mimeType: "APPLICATION_JSON", schema } } } }).slice(1);
   // Base64 needs no JSON escaping, so it is spliced in rather than run through JSON.stringify.
-  const body = `{"contents":[{"parts":[{"text":${JSON.stringify(prompt)}}${files.map((f) => `,{"inlineData":{"mimeType":"${f.mime}","data":"${Buffer.from(f.bytes).toString("base64")}"}}`).join("")}]}],${rest}`;
+  const body = `{"contents":[{"parts":[{"text":${JSON.stringify(prompt)}}${files.map((f) => `,{"inlineData":{"mimeType":"${f.mime}","data":"${base64(f.bytes)}"}}`).join("")}]}],${rest}`;
   let res: Response;
   try {
     res = await fetch(`${env.GEMINI_BASE ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${env.GEMINI_MODEL}:generateContent`, {
@@ -90,7 +98,9 @@ async function generate(env: Env, prompt: string, schema: object, files: Media[]
   try { return JSON.parse(text); } catch { throw new HttpError(502, "ai_failed"); }
 }
 
-export const readReport = (env: Env, file: Media) => generate(env, LAB_PROMPT, LAB_SCHEMA, [file]);
+/** pass 2 works through the page in another order, so the two readings are less likely to slip in the same place. */
+export const readReport = (env: Env, file: Media, pass: 1 | 2 = 1) =>
+  generate(env, pass === 1 ? LAB_PROMPT : `${LAB_PROMPT}\nWork from the last row of the report to the first. Look at each digit and decimal point again before writing it down.`, LAB_SCHEMA, [file]);
 
 export async function describeCat(env: Env, file: Media, lang: string) {
   const o = await generate(env, `Describe this photo of a cat for a diary. State only what is visible. Do not judge pain, illness or mood, and give no advice. Write the description in ${language(lang)}. ${DATA_ONLY}`, CAT_SCHEMA, [file]);

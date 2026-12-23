@@ -24,9 +24,9 @@ const T = {
     p_curled: "Curled up", p_loaf: "Loaf, paws tucked", p_stretched: "Stretched out", p_sitting: "Sitting", p_standing: "Standing", p_hunched: "Hunched", p_unclear: "Posture unclear",
     
     vetSummary: "Summary for the vet", vetHelp: "Plain English, built from your records only.", copy: "Copy", copied: "Copied",
-    uploadTitle: "Add a blood test", uploadHelp: "PDF or a clear photo. The values are read for you, then you check them. Nothing is saved to the charts until you confirm.", upload: "Choose file", uploading: "Reading the report. This can take up to a minute…", manual: "Type values in instead",
+    uploadTitle: "Add a blood test", uploadHelp: "PDF or a clear photo. The report is read twice. If both readings agree and nothing looks unusual, it is saved straight away. Otherwise you check only the values in doubt.", upload: "Choose file", uploading: "Reading the report. This can take up to a minute…", manual: "Type values in instead",
     noAi: "Automatic reading is off because no Gemini key is set. You can still upload the file and type the values in.",
-    check: "Check these values against the report", checkHelp: "Compare every number, unit and range with the original.", reportDate: "Sample date", clinic: "Clinic", fullsize: "Open the original", confirm: "Values are correct, save", later: "Finish later", addRow: "Add a value",
+    check: "Check these values against the report", checkHelp: "Compare every number, unit and range with the original.", checkSome: "Only these need a look. Compare them with the original.", restOk: (n) => `Show the other ${n}, nothing unusual`, unverified: "The second reading failed, so please check every value.", missed: (x) => `Possibly missing from this list: ${x}`, noDate: "The sample date was unclear. Enter it from the report.", autoSaved: "Both readings agree and nothing looks unusual. Saved.", autoNote: "Saved automatically after two matching readings.", w_disagree: "The two readings of this line did not match.", w_outside: "Outside the report's range. Make sure it was read correctly.", w_jump: "At least double or half the previous result. Check the number and unit.", reportDate: "Sample date", clinic: "Clinic", fullsize: "Open the original", confirm: "Values are correct, save", later: "Finish later", addRow: "Add a value",
     analyte: "Test", value: "Value", unit: "Unit", low: "Ref. low", high: "Ref. high",
     w_unit: "This unit is not recognised, so the value will not be charted.", w_implausible: "This number looks far out. Check the decimal point.", w_range: "The low end of the range is above the high end.", w_flag: "The report's own high/low mark does not agree with these numbers.",
     draft: "Waiting for your check", review: "Check values", noReports: "No blood tests yet.", labTrends: "Changes over time", labHelp: "Older results in mg/dL are converted so clinics can be compared. The shaded range is the one printed on each report. Laboratories differ, so small changes between clinics may not be real.", vsPrev: (p) => `${p} since the previous test`, outside: "Outside the report's range", reports: "Reports", edit: "Edit", original: "Original", dup: "This file is already in the diary.", latest: "Latest",
@@ -56,7 +56,7 @@ const T = {
     privacy: "Photos, recordings and reports go to Google Gemini to be read. On Gemini's free tier Google may use them to improve its products. Recordings are not stored here. Cover your name and address on reports, or use a paid key.",
     m1: "Made for what people really do", m1t: "Nobody weighs a cat or its food every day. MultiGuard asks for a photo, a spoken note and two taps, on the days you remember. Weight is taken on three days in a row, then once a week. The baseline is frozen, so a slow decline cannot drag its own reference down, and small shortfalls add up until they are unlikely to be chance (a CUSUM chart).",
     m2t: "With weekly weighing and both rules tuned to 10% false alarms per 6 months, a loss of 0.25% a week was noticed in 100% of simulated cats with the fixed baseline and 31% with a rolling average. At the setting used here, a loss of 0.5% a week is noticed after about 6 weeks, with false alarms in 22% of 6-month periods.", m2c: "Simulated data, 20,000 runs per point, 0.05 kg reading noise.",
-    m3t: "The model compares two photos without being told which is newer, so it cannot lean towards bad news. One difference means little: a sign is shown only when it appears in 3 of the last 5 comparable photos, next to both pictures. Its real error rate has not been measured yet. Voice notes and blood values are filled in for you to check, never saved on their own.", e_bad_level: "Choose one of the options.",
+    m3t: "The model compares two photos without being told which is newer, so it cannot lean towards bad news. One difference means little: a sign is shown only when it appears in 3 of the last 5 comparable photos, next to both pictures. Its real error rate has not been measured yet. Voice notes are filled in for you to check. Blood tests are read twice and saved only if both readings agree and nothing looks unusual; anything in doubt goes to a person.", e_bad_level: "Choose one of the options.",
   },
   zh: {
     log: "今天", trends: "趨勢", labs: "血檢", settings: "設定", method: "運作方式", other: "English", signout: "登出",
@@ -82,9 +82,9 @@ const T = {
     p_curled: "蜷起來", p_loaf: "母雞蹲", p_stretched: "伸展躺著", p_sitting: "坐著", p_standing: "站著", p_hunched: "弓背", p_unclear: "看不清姿勢",
     
     vetSummary: "給獸醫的摘要", vetHelp: "英文，只使用你記錄的資料。", copy: "複製", copied: "已複製",
-    uploadTitle: "加入血檢報告", uploadHelp: "PDF 或清楚的照片。系統先讀出數值，再由你核對。確認之前不會進入圖表。", upload: "選擇檔案", uploading: "正在讀報告，最多可能要一分鐘…", manual: "改用手動輸入",
+    uploadTitle: "加入血檢報告", uploadHelp: "PDF 或清楚的照片。系統會讀兩次，兩次一致又沒有異常就直接儲存；有異常時，只需要核對那幾項。", upload: "選擇檔案", uploading: "正在讀報告，最多可能要一分鐘…", manual: "改用手動輸入",
     noAi: "還沒設定 Gemini 金鑰，所以不會自動讀取。你仍可上傳檔案並手動輸入數值。",
-    check: "請和報告核對這些數值", checkHelp: "每個數字、單位和範圍都要和原件比對。", reportDate: "採檢日期", clinic: "診所", fullsize: "開啟原件", confirm: "核對無誤，儲存", later: "之後再核對", addRow: "新增一項",
+    check: "請和報告核對這些數值", checkHelp: "每個數字、單位和範圍都要和原件比對。", checkSome: "只有這幾項需要看一下，請和原件比對。", restOk: (n) => `顯示其他 ${n} 項（沒有異常）`, unverified: "第二次讀取失敗，請核對每一項。", missed: (x) => `可能漏了這些項目：${x}`, noDate: "採檢日期不清楚，請照報告填上。", autoSaved: "兩次讀取一致，也沒有異常，已直接儲存。", autoNote: "兩次讀取一致，自動儲存。", w_disagree: "兩次讀到的內容不一樣。", w_outside: "超出報告的參考範圍，請確認沒有讀錯。", w_jump: "和前一次相差一倍以上，請檢查數字和單位。", reportDate: "採檢日期", clinic: "診所", fullsize: "開啟原件", confirm: "核對無誤，儲存", later: "之後再核對", addRow: "新增一項",
     analyte: "項目", value: "數值", unit: "單位", low: "參考下限", high: "參考上限",
     w_unit: "無法辨識這個單位，所以不會畫進圖表。", w_implausible: "這個數字差很多，請檢查小數點。", w_range: "參考下限比上限高。", w_flag: "報告上印的偏高／偏低標記和這些數字不一致。",
     draft: "等你核對", review: "核對數值", noReports: "還沒有血檢紀錄。", labTrends: "歷次變化", labHelp: "以 mg/dL 表示的舊報告已換算，不同診所才能比較。陰影是各份報告印的參考範圍。各實驗室有差異，換診所時的小變化不一定是真的。", vsPrev: (p) => `和前一次相比 ${p}`, outside: "超出報告的參考範圍", reports: "報告", edit: "修改", original: "原件", dup: "這份檔案已經在日記裡。", latest: "最近一次",
@@ -114,7 +114,7 @@ const T = {
     privacy: "照片、錄音和報告會送到 Google Gemini 讀取。使用免費額度時，Google 可能拿內容改善產品。本站不保存錄音。請先遮住報告上的姓名和地址，或改用付費金鑰。",
     m1: "配合真實的生活", m1t: "沒有人會天天替貓量體重、秤食物。MultiGuard 只要一張照片、說幾句話、點兩下，想到的那天再記就好。體重先連續量三天，之後一週一次。基準是固定的，緩慢下降不會把標準一起拉低；每次少一點點會累加，直到不太可能是巧合（CUSUM 管制圖）。",
     m2t: "每週量一次體重，兩種規則都調到半年誤報率 10%，體重每週下降 0.25% 時，固定基準在模擬中 100% 能發現，滑動平均只有 31%。以本站的門檻，每週下降 0.5% 約 6 週後會發現，半年內出現誤報的機率是 22%。", m2c: "模擬資料，每點 20,000 次，量測誤差 0.05 kg。",
-    m3t: "模型比較兩張照片時，不會被告知哪張比較新，所以不會偏向「變差了」。單次差異意義不大，最近 5 張可比較的照片裡出現 3 次才會顯示，並把兩張照片並排給你看。它真正的錯誤率還沒量過。錄音和血檢數值只是先幫你填好，由你核對後才儲存。", e_bad_level: "請選其中一個選項。",
+    m3t: "模型比較兩張照片時，不會被告知哪張比較新，所以不會偏向「變差了」。單次差異意義不大，最近 5 張可比較的照片裡出現 3 次才會顯示，並把兩張照片並排給你看。它真正的錯誤率還沒量過。錄音內容只是先幫你填好，由你確認後才儲存。血檢會讀兩次，一致且沒有異常才直接儲存，有疑問的交給人核對。", e_bad_level: "請選其中一個選項。",
   },
 };
 export default T;

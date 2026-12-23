@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { photoSigns, taps, weight, type Comparison, type Verdict } from "../src/detector.ts";
-import { cleanLab, normUnit } from "../src/labs.ts";
+import { cleanLab, doubts, normUnit } from "../src/labs.ts";
 import { analyseLogs } from "../src/state.ts";
 import { demoState } from "../src/demo.ts";
 import T from "../public/i18n.js";
@@ -50,3 +50,10 @@ test("demo shows a real detection and works on any date", () => {
   for (const d of ["2026-12-23", "2027-03-01"]) { const s = demoState(d); assert.equal(s.analysis.weight.status, "trend_down"); assert.ok(s.analysis.weight.onset_date! < d); assert.equal(s.photo_signs[0].flagged, true); assert.ok(s.reports.every((r) => r.results.every((x) => !x.warnings.length))); }
 });
 test("both languages have the same strings", () => assert.deepEqual(Object.keys(T.en).sort(), Object.keys(T.zh).sort()));
+test("only results in doubt need a person", () => {
+  const r = (name: string, value: number, unit: string, lo: number | null = null, hi: number | null = null) => lab({ name, value, unit, ref_low: lo, ref_high: hi })!;
+  const a = [r("CREA", 158, "umol/L", 71, 212), r("BUN", 13.9, "mmol/L", 5.7, 12.9), r("K", 4.1, "mmol/L", 3.5, 5.8)];
+  assert.deepEqual(doubts(a, a, { CREA: 150 }), { perRow: [[], ["outside"], []], missed: [] });
+  const b = [r("Creatinine", 153, "μmol/L", 71, 212), a[1], r("ALT", 30, "U/L")];
+  assert.deepEqual(doubts(a, b, { K: 1.9 }), { perRow: [["disagree"], ["outside"], ["disagree", "jump"]], missed: ["ALT"] });
+});

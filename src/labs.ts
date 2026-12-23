@@ -78,3 +78,23 @@ export function cleanLab(raw: Record<string, unknown>): LabRow | null {
   return { code, name, qualifier: q === "<" || q === ">" ? q : "", value, unit, ref_low, ref_high, flag,
     value_si: v, unit_si: f === undefined ? null : a.si, ref_low_si: si(ref_low), ref_high_si: si(ref_high), warnings };
 }
+
+const sameKey = (r: LabRow) => (r.code === "OTHER" ? r.name.toLowerCase().replace(/\s+/g, "") : r.code);
+/**
+ * Decides which results a person has to look at. Everything else may be saved without a check.
+ * `again` is a second, separate reading of the same file: numbers that look normal but were misread
+ * cannot be caught by range checks, only by two readings that disagree.
+ * `previous` holds the latest saved SI value per analyte.
+ */
+export function doubts(rows: LabRow[], again: LabRow[], previous: Record<string, number>) {
+  const left = [...again];
+  const perRow = rows.map((r) => {
+    const w = [...r.warnings], i = left.findIndex((x) => sameKey(x) === sameKey(r)), x = i < 0 ? null : left.splice(i, 1)[0];
+    if (!x || x.value !== r.value || x.qualifier !== r.qualifier || normUnit(x.unit) !== normUnit(r.unit) || x.ref_low !== r.ref_low || x.ref_high !== r.ref_high) w.push("disagree");
+    if ((r.ref_high !== null && r.value > r.ref_high) || (r.ref_low !== null && r.value < r.ref_low)) w.push("outside");
+    const p = previous[r.code];
+    if (p && r.value_si !== null && (r.value_si >= 2 * p || r.value_si <= p / 2)) w.push("jump");
+    return w;
+  });
+  return { perRow, missed: left.map((x) => x.name) };
+}

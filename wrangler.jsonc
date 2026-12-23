@@ -16,7 +16,7 @@
   // "r2_buckets": [{ "binding": "FILES", "bucket_name": "multiguard-files" }],
   // 20:00 UTC = 9 am in Auckland during daylight saving, 8 am otherwise.
   "triggers": { "crons": ["0 20 * * *"] },
-  "vars": { "TIMEZONE": "Pacific/Auckland", "GEMINI_MODEL": "gemini-3.8-flash", "GEMINI_BACKUP_MODEL": "gemini-3.6-flash", "GEMINI_LITE_MODEL": "gemini-3.5-flash-lite", "OTHER_AI_MODEL": "anthropic/claude-haiku-5.5" },
-  // Secrets (never in this file): APP_PASSCODE, SESSION_SECRET, GEMINI_API_KEY, and optionally OTHER_AI_KEY (OpenRouter), which puts OTHER_AI_MODEL first for photos
+  "vars": { "TIMEZONE": "Pacific/Auckland", "GEMINI_MODEL": "gemini-3.8-flash", "GEMINI_BACKUP_MODEL": "gemini-3.6-flash", "GEMINI_LITE_MODEL": "gemini-3.5-flash-lite" },
+  // Secrets (never in this file): APP_PASSCODE, SESSION_SECRET, GEMINI_API_KEY, and optionally OTHER_AI_KEY, which needs OTHER_AI_MODEL in vars too (see README)
   "observability": { "enabled": true }
 }

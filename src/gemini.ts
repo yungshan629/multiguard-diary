@@ -146,7 +146,7 @@ const LEVELS = ["almost_none", "less", "usual", "more"];
 export async function hearNote(env: Env, audio: Media) {
   const o = await generate(env, `A cat owner describes how the cat has been today. Transcribe it (Mandarin in Traditional Chinese characters, English as English). Then fill in appetite, activity and tags only from what the owner says. Use not_mentioned when it was not said; never infer. If there is no speech, return an empty transcript. ${DATA_ONLY}`, VOICE_SCHEMA, [audio]);
   const level = (v: unknown) => { const i = LEVELS.indexOf(v as string); return i < 0 ? null : i; };
-  return { transcript: String(o.transcript ?? "").slice(0, 1000), appetite: level(o.appetite), activity: level(o.activity), tags: Array.isArray(o.tags) ? o.tags.filter((t: string) => TAGS.includes(t)) : [] };
+  return { transcript: String(o.transcript ?? "").slice(0, 3000), appetite: level(o.appetite), activity: level(o.activity), tags: Array.isArray(o.tags) ? o.tags.filter((t: string) => TAGS.includes(t)) : [] };
 }
 
 const VET_SCHEMA = {

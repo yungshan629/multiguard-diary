@@ -18,7 +18,7 @@ const err = (c) => t["e_" + c] ?? t.e_other;
 let toastTimer; const toast = (m, ms = 3500) => { const e = document.getElementById("toast"); e.textContent = m; clearTimeout(toastTimer); toastTimer = setTimeout(() => (e.textContent = ""), ms); };
 
 async function api(method, path, body, type) {
-  let r; try { r = await fetch("/api/" + path, { method, headers: body ? { "content-type": type ?? "application/json" } : {}, body: body && !type ? JSON.stringify(body) : body }); } catch { throw new Error("network"); }
+  let r; try { r = await fetch("/api/" + path, { method, headers: body ? { "content-type": type ?? "application/json" } : {}, body: body && !type ? JSON.stringify(body) : body, keepalive: method === "PUT" && !type }); } catch { throw new Error("network"); }
   const j = await r.json().catch(() => ({ error: "other" }));
   if (r.status === 401 && path !== "login") { S = null; render(); }
   if (!r.ok) throw new Error(j.error); return j;
@@ -126,7 +126,24 @@ function faceView() {
 const icon = (d) => s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d }));
 const CAM = "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7", MIC = "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 11a7 7 0 0 0 14 0M12 18v3", STOP = "M7 7h10v10H7z";
 const joinText = (a, b) => (a && b ? a + (lang === "zh" ? "\n" : "\n") + b : a || b);
-const newDraft = () => { const L = S.logs.find((l) => l.date === logDate); return { date: logDate, appetite: L?.appetite ?? null, activity: L?.activity ?? null, note: L?.note ?? "", tags: new Set(L?.tags ?? []), weight: L?.weight_kg ?? "", heard: false }; };
+const newDraft = () => { const L = S.logs.find((l) => l.date === logDate); return { date: logDate, appetite: L?.appetite ?? null, activity: L?.activity ?? null, note: L?.note ?? "", tags: new Set(L?.tags ?? []), weight: L?.weight_kg ?? "" }; };
+/* The diary saves itself: a phone may close the page at any moment. Only changed fields are sent. */
+let unsaved = null, saveTimer = 0; // { date, fields }
+const saveState = (x) => { const el = document.getElementById("autosave"); if (el) el.textContent = x; };
+function change(field, value, wait = 0) {
+  if (unsaved && unsaved.date !== logDate) flush();
+  unsaved = { date: logDate, fields: { ...unsaved?.fields, [field]: value } };
+  saveState(t.saving); clearTimeout(saveTimer); saveTimer = setTimeout(flush, wait);
+}
+async function flush() {
+  clearTimeout(saveTimer); if (!unsaved) return; const job = unsaved; unsaved = null;
+  try { await api("PUT", "logs/" + job.date, job.fields); await load(); saveState(t.autosaved); }
+  catch (x) {
+    // Keep what was typed for the next try, unless the value itself was refused.
+    if (["network", "server_error", "other", "signed_out"].includes(x.message)) unsaved = { date: job.date, fields: { ...job.fields, ...(unsaved?.date === job.date ? unsaved.fields : {}) } };
+    saveState(t.notSaved); toast(err(x.message), 6000);
+  }
+}
 /** Three days in a row to set the baseline, then once a week. */
 function weightDue() {
   const w = S.analysis.weight, last = w.dates.at(-1); if (last === logDate) return null;
@@ -137,6 +154,25 @@ async function sendPhoto(file, kind) {
   try { await storePhoto(file, kind, logDate); await load(); toast(t.photoSaved); } catch (x) { toast(err(x.message), 6000); }
   busy = ""; render(); readPending();
 }
+/** Turns a stored recording into text, writes it into that day's diary, and only then deletes the recording. */
+async function writeDown(v) {
+  const heard = v.heard ?? (await api("POST", "voice/" + v.id)).heard; if (!heard) return false;
+  const here = draft?.date === v.date, L = S.logs.find((l) => l.date === v.date), was = here ? draft : { note: L?.note ?? "", tags: new Set(L?.tags ?? []) };
+  // The words may already be there if the page closed between the two steps.
+  const note = was.note.includes(heard.transcript) ? was.note : joinText(was.note, heard.transcript), tags = new Set([...was.tags, ...heard.tags]), fields = { note, tags: [...tags] };
+  for (const k of ["appetite", "activity"]) if (heard[k] !== null) fields[k] = heard[k];
+  if (here) {
+    Object.assign(draft, fields, { tags }); if (unsaved?.date === v.date) Object.assign(unsaved.fields, fields);
+    const box = document.getElementById("n"); if (box) { const at = [box.selectionStart, box.selectionEnd]; box.value = note; if (document.activeElement === box) box.setSelectionRange(...at); }
+  }
+  await api("PUT", "logs/" + v.date, fields); await api("DELETE", "voice/" + v.id); toast(t.voiceWritten); return true;
+}
+function voiceRow(v) {
+  return h("div", { className: "voice" }, h("b", {}, t.voiceNote), reading.has(v.id) ? h("p", { className: "busy", role: "status" }, t.voiceReading) : [h("p", { className: "muted" }, v.error === "no_speech" ? t.heardNothing : t.voiceWaiting + (v.error ? err(v.error) : "")),
+    h("audio", { controls: true, preload: "none", src: v.url }), h("div", { className: "actions" }, S.ai && h("button", { type: "button", className: "link", onclick: act(async (b) => { b.textContent = t.vetReading; return (await writeDown(v)) ? t.voiceWritten : t.voiceWaiting; }) }, t.reread), h("button", { type: "button", className: "btn danger", onclick: twice(() => api("DELETE", "voice/" + v.id)) }, t.remove))]);
+}
+/** Not read yet, or refused only because the AI was overloaded: worth one try per visit. */
+const waiting = (x) => !x.error || ["ai_busy", "ai_unreachable", "ai_quota"].includes(x.error);
 const reading = new Set(), tried = new Set();
 /** Redraws after background work, but not under the fingers of someone who is typing. */
 function redrawSoon() {
@@ -146,7 +182,12 @@ function redrawSoon() {
 /** Reads every photo that has no result yet, including ones cut off when the page was closed. Each is tried once by itself. */
 async function readPending() {
   if (!S?.ai || S.demo || reading.size) return;
-  for (let p; (p = S?.photos.find((x) => !x.observation && !x.error && !tried.has(x.id))); ) {
+  for (let v; (v = S?.voice.find((x) => (x.heard || waiting(x)) && !tried.has(x.id))); ) {
+    tried.add(v.id); reading.add(v.id); redrawSoon();
+    try { await writeDown(v); } catch (x) { if (x.message === "network") { tried.delete(v.id); reading.delete(v.id); return redrawSoon(); } }
+    reading.delete(v.id); try { await load(); } catch { return; } redrawSoon();
+  }
+  for (let p; (p = S?.photos.find((x) => !x.observation && waiting(x) && !tried.has(x.id))); ) {
     tried.add(p.id); reading.add(p.id); redrawSoon();
     try { await api("POST", `photos/${p.id}?lang=${lang}`); } catch (x) { if (x.message === "network") { tried.delete(p.id); reading.delete(p.id); return redrawSoon(); } }
     reading.delete(p.id); album = null; try { await load(); } catch { return; } redrawSoon();
@@ -176,38 +217,34 @@ async function record() {
   const parts = [], r = new MediaRecorder(stream), limit = setTimeout(() => r.state === "recording" && r.stop(), 120000); rec = r;
   r.ondataavailable = (e) => parts.push(e.data);
   r.onstop = async () => {
-    clearTimeout(limit); stream.getTracks().forEach((x) => x.stop()); rec = null; busy = t.listening; render();
-    try {
-      const v = await api("POST", "voice", await toWav(new Blob(parts, { type: r.mimeType })), "audio/wav");
-      if (!v.transcript) toast(t.heardNothing, 5000);
-      else { draft.note = joinText(draft.note, v.transcript); draft.appetite = v.appetite ?? draft.appetite; draft.activity = v.activity ?? draft.activity; v.tags.forEach((x) => draft.tags.add(x)); draft.heard = true; }
-    } catch (x) { toast(x.message === "bad_file_type" || !x.message ? t.micFail : err(x.message), 6000); }
-    busy = ""; render();
+    clearTimeout(limit); stream.getTracks().forEach((x) => x.stop()); rec = null; busy = t.voiceSaving; render();
+    try { await api("POST", "voice?date=" + logDate, await toWav(new Blob(parts, { type: r.mimeType })), "audio/wav"); await load(); toast(t.voiceSaved); }
+    catch (x) { toast(x.message === "bad_file_type" || !x.message ? t.micFail : err(x.message), 6000); }
+    busy = ""; render(); readPending();
   };
   r.start(); render();
 }
 function choice(k, levels, cls) {
-  return h("div", {}, h("p", { className: "lab" }, t["ask_" + k]), h("div", { className: "pick " + cls }, levels.map((v) => h("button", { type: "button", "aria-pressed": String(draft[k] === v), onclick: () => { draft[k] = draft[k] === v ? null : v; render(); } }, t[`${k}_${v}`]))));
+  return h("div", {}, h("p", { className: "lab" }, t["ask_" + k]), h("div", { className: "pick " + cls }, levels.map((v) => h("button", { type: "button", "aria-pressed": String(draft[k] === v), onclick: () => { draft[k] = draft[k] === v ? null : v; change(k, draft[k]); render(); } }, t[`${k}_${v}`]))));
 }
 function logView() {
   if (draft?.date !== logDate) draft = newDraft();
   const due = weightDue(), today = S.photos.filter((p) => p.date === logDate);
   const file = (kind, text, d, cls) => h("label", { className: cls }, icon(d), text, h("input", { type: "file", accept: "image/*", disabled: !!busy || !!rec, multiple: kind === "cat", onchange: (e) => (kind === "cat" ? e.target.files.length && sendLife([...e.target.files]) : sendPhoto(e.target.files[0], kind)) }));
-  const weightBox = h("div", {}, h("label", { htmlFor: "w" }, t.weight), due && h("p", { className: "muted" }, due), h("div", { className: "unit" }, h("input", { id: "w", type: "number", inputMode: "decimal", step: "0.01", min: "0.3", max: "20", value: draft.weight, oninput: (e) => (draft.weight = e.target.value) }), h("span", {}, "kg")));
+  const weightBox = h("div", {}, h("label", { htmlFor: "w" }, t.weight), due && h("p", { className: "muted" }, due), h("div", { className: "unit" }, h("input", { id: "w", type: "number", inputMode: "decimal", step: "0.01", min: "0.3", max: "20", value: draft.weight, oninput: (e) => (draft.weight = e.target.value), onchange: () => change("weight_kg", draft.weight) }), h("span", {}, "kg")));
   return [
     h("section", { className: "panel" },
       h("div", { className: "capture" }, file("face", t.shootFace, FACE_ICON, ""), h("button", { type: "button", className: rec ? "rec" : "", disabled: !!busy, onclick: record }, icon(rec ? STOP : MIC), rec ? t.stopRec : t.startRec), file("cat", t.shootCat, CAM, "quiet")),
       !today.some((p) => p.kind === "face") && h("p", { className: "muted" }, t.faceTip),
       rec && h("p", { className: "busy", role: "status" }, t.recording), busy && h("p", { className: "busy", role: "status" }, busy), !S.ai && h("p", { className: "muted" }, t.noAiToday),
-      today.map(photoRow)),
-    h("form", { className: "panel", onsubmit: act(async (b) => { b.textContent = t.saving; await api("PUT", "logs/" + logDate, { appetite: draft.appetite, activity: draft.activity, note: draft.note, tags: [...draft.tags], weight_kg: draft.weight }); draft = null; }) },
-      draft.heard && h("div", { className: "state" }, h("span", {}, t.heard)),
+      S.voice.filter((v) => v.date === logDate).map(voiceRow), today.map(photoRow)),
+    h("form", { className: "panel", onsubmit: (e) => { e.preventDefault(); document.activeElement?.blur(); flush(); } },
       choice("appetite", [0, 1, 2, 3], ""), draft.appetite === 0 && h("div", { className: "state soft_check" }, h("b", { "aria-hidden": "true" }, "!"), h("span", {}, t.notEating)),
       choice("activity", [0, 1, 2, 3], ""),
-      h("div", {}, h("label", { htmlFor: "n" }, t.note), h("textarea", { id: "n", maxLength: 1000, placeholder: t.noteHint, value: draft.note, oninput: (e) => (draft.note = e.target.value) })),
-      h("div", {}, h("p", { className: "lab" }, t.happened), h("div", { className: "chips" }, TAGS.map((k) => h("button", { type: "button", "aria-pressed": String(draft.tags.has(k)), onclick: (e) => { draft.tags.has(k) ? draft.tags.delete(k) : draft.tags.add(k); e.currentTarget.setAttribute("aria-pressed", String(draft.tags.has(k))); } }, t["t_" + k])))),
+      h("div", {}, h("label", { htmlFor: "n" }, t.note), h("textarea", { id: "n", maxLength: 4000, placeholder: t.noteHint, value: draft.note, oninput: (e) => { draft.note = e.target.value; change("note", draft.note, 1200); } })),
+      h("div", {}, h("p", { className: "lab" }, t.happened), h("div", { className: "chips" }, TAGS.map((k) => h("button", { type: "button", "aria-pressed": String(draft.tags.has(k)), onclick: (e) => { draft.tags.has(k) ? draft.tags.delete(k) : draft.tags.add(k); e.currentTarget.setAttribute("aria-pressed", String(draft.tags.has(k))); change("tags", [...draft.tags], 400); } }, t["t_" + k])))),
       due || draft.weight !== "" ? weightBox : h("details", {}, h("summary", {}, t.addWeight), weightBox),
-      h("button", { className: "btn" }, logDate === S.today ? t.save : t.saveDay),
+      h("p", { className: "muted", id: "autosave", role: "status" }, unsaved ? t.saving : t.autosaves),
       h("details", {}, h("summary", {}, t.otherDay), h("label", { htmlFor: "d" }, t.date), h("input", { id: "d", type: "date", value: logDate, max: S.today, onchange: (e) => { if (e.target.value) { logDate = e.target.value; render(); } } })))];
 }
 const TAGS = ["vomiting", "stool", "drinking", "cold", "food_change", "vet", "medication", "visitor", "away"];
@@ -423,4 +460,4 @@ function render() {
 }
 load().catch((e) => { bootError = e.message === "signed_out" ? null : e.message; }).finally(() => { render(); readPending(); });
 // Phones suspend pages in the background, which cuts a reading off. Pick it up on return.
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") readPending(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { flush(); readPending(); } else flush(); });

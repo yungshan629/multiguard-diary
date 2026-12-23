@@ -7,7 +7,7 @@ const T = {
     date: "Date", weight: "Weight", 
     
     t_cold: "Cold day", t_food_change: "Food changed", t_vet: "Vet visit", t_medication: "Medication changed", t_visitor: "Visitors or noise", t_away: "I was away",
-    photo: "Photo", save: "Save today", saveDay: "Save this day", saved: "Saved", saving: "Saving…", 
+    photo: "Photo", saved: "Saved", saving: "Saving…", 
     
     
     
@@ -49,7 +49,7 @@ const T = {
     faceScoreIt: "Score it myself", faceSave: "Save", faceFew: "At least three parts must be visible.", faceHow: "Change only the parts you disagree with.", faceManual: "Official guide with pictures",
     fp_hidden: "Cannot see", fp_ears: "Ears", fp_ears_0: "Forward", fp_ears_1: "Slightly apart", fp_ears_2: "Turned out", fp_eyes: "Eyes", fp_eyes_0: "Open", fp_eyes_1: "Partly closed", fp_eyes_2: "Squinting", fp_muzzle: "Muzzle", fp_muzzle_0: "Round, relaxed", fp_muzzle_1: "Slightly tense", fp_muzzle_2: "Flat, tense", fp_whiskers: "Whiskers", fp_whiskers_0: "Loose, curved", fp_whiskers_1: "Slightly straight", fp_whiskers_2: "Straight, forward", fp_head: "Head", fp_head_0: "Above shoulders", fp_head_1: "Level", fp_head_2: "Below, or chin down",
     faceLine: "Score, out of 10", faceCut: "Level where pain relief is advised", faceLimit: "Uses the Feline Grimace Scale, made for sudden pain such as after surgery or injury. It does not work for long-term pain such as arthritis. The AI can miss pain, so trust what you see.", e_bad_face: "Score at least three parts.", shootCat: "Everyday photo", lifePhoto: "Everyday photo", lifeSaved: (n) => `${n} saved to Photos`, lifeMax: "Only the first 5 were added. For more, use the Photos page.", startRec: "Talk about today", stopRec: "Stop", recording: "Recording. Say how eating, mood and litter have been. Stops by itself after 2 minutes.", listening: "Writing down what you said…",
-    heard: "Filled in from your recording. Check it, then save.", heardNothing: "No speech was heard. Try again closer to the phone.", micDenied: "The microphone is blocked. Allow it in the browser, or type instead.", micFail: "That recording could not be read. Try again, or type instead.",
+    voiceNote: "Recording", voiceSaving: "Saving the recording…", voiceSaved: "Recording saved", voiceReading: "Turning it into text. It goes into the diary by itself, even if you leave and come back later.", voiceWaiting: "The recording is safe but not in text yet. ", voiceWritten: "Your recording is in the diary", autosaves: "Saves by itself.", autosaved: "Saved.", notSaved: "Not saved yet. It will try again.", heardNothing: "No speech was heard. Try again closer to the phone.", micDenied: "The microphone is blocked. Allow it in the browser, or type instead.", micFail: "That recording could not be read. Try again, or type instead.",
     photoSaved: "Photo saved", noAiToday: "Photo comparison and voice notes need a Gemini key. Photos are still saved, and you can type.",
     ask_appetite: "Eating, compared with usual", appetite_0: "Almost none", appetite_1: "Less", appetite_2: "Usual", appetite_3: "More", ask_activity: "Energy, compared with usual", activity_0: "Almost none", activity_1: "Quieter", activity_2: "Usual", activity_3: "Livelier",
     notEating: "If a cat eats almost nothing for a whole day, call a vet the same day.",
@@ -62,7 +62,7 @@ const T = {
     ph_change: (x) => `Photos suggest a change: ${lowerFirst(x)}`, ph_same: "No lasting change in the photos", ph_wait: "Photos: waiting for something to compare", ph_hits: (x, a, n) => `${x} in ${a} of the last ${n} comparable photos.`, ph_care: "Photos can mislead. Check by hand and against the weight.", ph_sameHelp: (n) => `Based on the last ${n} comparable photos.`, ph_waitHelp: "The first clear photo from each angle becomes the reference. A side view and one from above, in good light, work best.",
     sign_thinner: "Looks thinner", sign_rougher_coat: "Coat looks rougher", sign_narrower_eyes: "Eyes more closed", sign_more_hunched: "Back more hunched", cmpDiff: (d, x) => `Compared with ${d}: ${lowerFirst(x)}.`, refPhoto: "Reference", newPhoto: "Latest", allPhotos: "All photos",
     refHelp: "A healthy past weight, if you know one. It stays put when the baseline moves.", scale: "How you weigh", scale_pet: "Pet or baby scale", scale_held: "Holding the cat on a bathroom scale, minus yourself", baseStart: "Baseline starts", baseHelp: "Weight and photos from this date on are compared with the start of this period. Move it only after a real change, such as recovery from treatment.", exportHelp: "Everything except photos and original files, as JSON.",
-    privacy: "Photos, recordings and reports go to Google Gemini to be read. On Gemini's free tier Google may use them to improve its products. Recordings are not stored here. Cover your name and address on reports, or use a paid key.",
+    privacy: "Photos, recordings and reports go to Google Gemini to be read. On Gemini's free tier Google may use them to improve its products. Recordings are deleted once their words are in the diary. Cover your name and address on reports, or use a paid key.",
     m1: "Made for what people really do", m1t: "Nobody weighs a cat or its food every day. MultiGuard asks for a photo, a spoken note and two taps, on the days you remember. Weight is taken on three days in a row, then once a week. The baseline is frozen, so a slow decline cannot drag its own reference down, and small shortfalls add up until they are unlikely to be chance (a CUSUM chart).",
     m2t: "With weekly weighing and both rules tuned to 10% false alarms per 6 months, a loss of 0.25% a week was noticed in 100% of simulated cats with the fixed baseline and 31% with a rolling average. At the setting used here, a loss of 0.5% a week is noticed after about 6 weeks, with false alarms in 22% of 6-month periods.", m2c: "Simulated data, 20,000 runs per point, 0.05 kg reading noise.",
     m3t: "The model compares two photos without being told which is newer, so it cannot lean towards bad news. One difference means little: a sign is shown only when it appears in 3 of the last 5 comparable photos, next to both pictures. Its real error rate has not been measured yet. Face photos are scored by the model, but a published test found that such models score pain too low, so you can correct any score. The app speaks up at the published level, or when a score is clearly above the cat's own usual. Voice notes are filled in for you to check. Blood tests are read twice and saved only if both readings agree and nothing looks unusual; anything in doubt goes to a person.", e_bad_level: "Choose one of the options.",
@@ -74,7 +74,7 @@ const T = {
     date: "日期", weight: "體重", 
     
     t_cold: "天氣冷", t_food_change: "換食物", t_vet: "看獸醫", t_medication: "換藥或調藥", t_visitor: "訪客或噪音", t_away: "我不在家",
-    photo: "照片", save: "儲存今天", saveDay: "儲存這一天", saved: "已儲存", saving: "儲存中…", 
+    photo: "照片", saved: "已儲存", saving: "儲存中…", 
     
     
     
@@ -116,7 +116,7 @@ const T = {
     faceScoreIt: "自己評分", faceSave: "儲存修改", faceFew: "至少要看得到三個部位。", faceHow: "只改你覺得不對的部位就好。", faceManual: "官方圖解說明",
     fp_hidden: "看不到", fp_ears: "耳朵", fp_ears_0: "朝前", fp_ears_1: "稍微分開", fp_ears_2: "往外轉", fp_eyes: "眼睛", fp_eyes_0: "睜開", fp_eyes_1: "半閉", fp_eyes_2: "瞇起來", fp_muzzle: "口鼻", fp_muzzle_0: "圓、放鬆", fp_muzzle_1: "有點緊", fp_muzzle_2: "扁、緊繃", fp_whiskers: "鬍鬚", fp_whiskers_0: "鬆、有弧度", fp_whiskers_1: "有點直", fp_whiskers_2: "直、往前", fp_head: "頭的位置", fp_head_0: "高於肩膀", fp_head_1: "和肩膀平", fp_head_2: "低於肩或縮下巴",
     faceLine: "分數，換算成 10 分", faceCut: "建議止痛的界線", faceLimit: "使用貓咪臉部表情疼痛量表（Feline Grimace Scale），適用於手術後、受傷這類急性疼痛，看不出關節炎等慢性疼痛。AI 可能漏看，覺得不對勁時以你的觀察為準。", e_bad_face: "至少要評三個部位。", shootCat: "拍生活照", lifePhoto: "生活照", lifeSaved: (n) => `${n} 張已存到相簿`, lifeMax: "一次最多 5 張，只加入了前 5 張。要加更多請到「相簿」頁。", startRec: "說說今天", stopRec: "停止", recording: "錄音中。說說吃得怎樣、精神如何、有沒有吐或拉肚子。最長 2 分鐘。", listening: "正在把你說的話寫下來…",
-    heard: "已根據錄音填好，請看一下再儲存。", heardNothing: "沒有聽到說話，請靠近手機再試一次。", micDenied: "麥克風被擋住了。請在瀏覽器允許使用，或改用打字。", micFail: "這段錄音讀不出來，請再試一次或改用打字。",
+    voiceNote: "錄音", voiceSaving: "正在存錄音…", voiceSaved: "錄音已存好", voiceReading: "正在轉成文字，會自動寫進日記。離開也沒關係，下次打開會接著做。", voiceWaiting: "錄音已存好，但還沒轉成文字。", voiceWritten: "錄音已寫進日記", autosaves: "會自動儲存。", autosaved: "已儲存。", notSaved: "還沒存到，會再試一次。", heardNothing: "沒有聽到說話，請靠近手機再試一次。", micDenied: "麥克風被擋住了。請在瀏覽器允許使用，或改用打字。", micFail: "這段錄音讀不出來，請再試一次或改用打字。",
     photoSaved: "照片已儲存", noAiToday: "照片比較和錄音需要 Gemini 金鑰。現在照片仍會存檔，也可以打字。",
     ask_appetite: "和平常比，吃得怎樣？", appetite_0: "幾乎沒吃", appetite_1: "少一點", appetite_2: "一樣", appetite_3: "多一點", ask_activity: "和平常比，精神如何？", activity_0: "幾乎不動", activity_1: "比較安靜", activity_2: "一樣", activity_3: "比較活潑",
     notEating: "貓如果一整天幾乎沒吃，請當天聯絡獸醫。",
@@ -129,7 +129,7 @@ const T = {
     ph_change: (x) => `照片看起來有變化：${x}`, ph_same: "照片沒有持續的變化", ph_wait: "照片：還在等可以比較的照片", ph_hits: (x, a, n) => `最近 ${n} 張可比較的照片，有 ${a} 張${x}。`, ph_care: "照片可能誤導，請用手摸摸看，並對照體重。", ph_sameHelp: (n) => `根據最近 ${n} 張可比較的照片。`, ph_waitHelp: "每個角度的第一張清楚照片會當成基準。光線充足時，從側面和正上方拍最好比較。",
     sign_thinner: "看起來變瘦", sign_rougher_coat: "毛看起來比較亂", sign_narrower_eyes: "眼睛比較瞇", sign_more_hunched: "背比較弓", cmpDiff: (d, x) => `和 ${d} 相比：${x}。`, refPhoto: "基準照", newPhoto: "最近一張", allPhotos: "所有照片",
     refHelp: "過去健康時的體重，知道的話再填。移動基準不會改變它。", scale: "怎麼量體重", scale_pet: "寵物秤或嬰兒秤", scale_held: "抱著貓站上體重計，再減掉自己", baseStart: "基準開始日", baseHelp: "從這天起的體重和照片，會和這段期間一開始的樣子比較。只有真的改變時才移動，例如治療後恢復。", exportHelp: "JSON 格式，不含照片和報告原件。",
-    privacy: "照片、錄音和報告會送到 Google Gemini 讀取。使用免費額度時，Google 可能拿內容改善產品。本站不保存錄音。請先遮住報告上的姓名和地址，或改用付費金鑰。",
+    privacy: "照片、錄音和報告會送到 Google Gemini 讀取。使用免費額度時，Google 可能拿內容改善產品。錄音寫進日記後就會刪除。請先遮住報告上的姓名和地址，或改用付費金鑰。",
     m1: "配合真實的生活", m1t: "沒有人會天天替貓量體重、秤食物。MultiGuard 只要一張照片、說幾句話、點兩下，想到的那天再記就好。體重先連續量三天，之後一週一次。基準是固定的，緩慢下降不會把標準一起拉低；每次少一點點會累加，直到不太可能是巧合（CUSUM 管制圖）。",
     m2t: "每週量一次體重，兩種規則都調到半年誤報率 10%，體重每週下降 0.25% 時，固定基準在模擬中 100% 能發現，滑動平均只有 31%。以本站的門檻，每週下降 0.5% 約 6 週後會發現，半年內出現誤報的機率是 22%。", m2c: "模擬資料，每點 20,000 次，量測誤差 0.05 kg。",
     m3t: "模型比較兩張照片時，不會被告知哪張比較新，所以不會偏向「變差了」。單次差異意義不大，最近 5 張可比較的照片裡出現 3 次才會顯示，並把兩張照片並排給你看。它真正的錯誤率還沒量過。臉部照片由模型評分，但研究發現這類模型會低估疼痛，所以任何評分都可以修改。達到量表的標準，或明顯高於牠自己平常的分數時，才會提醒。錄音內容只是先幫你填好，由你確認後才儲存。血檢會讀兩次，一致且沒有異常才直接儲存，有疑問的交給人核對。", e_bad_level: "請選其中一個選項。",

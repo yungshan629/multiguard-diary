@@ -23,11 +23,12 @@ async function settings(env: Env): Promise<Record<string, string>> {
 }
 
 async function state(env: Env) {
-  const [l, s, photos, reports, results] = await Promise.all([
+  const [l, s, photos, reports, results, voice] = await Promise.all([
     logs(env), settings(env),
     env.DB.prepare("SELECT id, date, kind, observation, comparison, owner_face, error FROM photos WHERE kind <> 'album' ORDER BY date DESC, created_at DESC LIMIT 120").all<any>(),
     env.DB.prepare("SELECT id, status, report_date, clinic, error, raw_extraction, vet_info, vet_note, vet_note_info, file_key IS NOT NULL AS has_file FROM lab_reports ORDER BY report_date DESC, created_at DESC").all<any>(),
     env.DB.prepare("SELECT * FROM lab_results ORDER BY report_id, position").all<any>(),
+    env.DB.prepare("SELECT id, date, heard, error, created_at FROM voice_notes ORDER BY created_at").all<any>(),
   ]);
   const by: Record<string, any[]> = {};
   for (const r of results.results) (by[r.report_id] ??= []).push(r.value_si === null ? { ...r, ...siOf(r) } : r); // units learned since it was saved
@@ -38,6 +39,7 @@ async function state(env: Env) {
     reports: reports.results.map(({ raw_extraction, ...r }) => ({ ...r, has_file: Boolean(r.has_file),
       ...readingInfo(raw_extraction), vet_info: r.vet_info && JSON.parse(r.vet_info), vet_note: r.vet_note ?? "", vet_note_info: r.vet_note_info && JSON.parse(r.vet_note_info),
       results: r.status === "draft" ? draftRows(raw_extraction) : by[r.id] ?? [] })),
+    voice: voice.results.map((v) => ({ ...v, heard: v.heard && JSON.parse(v.heard), url: `/api/files/voice/${v.id}` })),
     analysis: analyseLogs(l, s),
   };
 }
@@ -62,7 +64,7 @@ async function saveLog(env: Env, date: string, b: any) {
     if (b[k] !== null && ![0, 1, 2, 3].includes(b[k])) throw new HttpError(400, "bad_level");
     set[k] = b[k];
   }
-  if ("note" in b) set.note = text(b.note, 1000);
+  if ("note" in b) set.note = text(b.note, 4000);
   if ("tags" in b) set.tags = JSON.stringify((Array.isArray(b.tags) ? b.tags : []).filter((t: string) => TAGS.includes(t)));
   const cols = Object.keys(set); // fixed names from the code above, never from the request
   if (!cols.length) throw new HttpError(400, "bad_json");
@@ -120,6 +122,23 @@ async function album(env: Env, offset: number) {
   return { photos: page.results.map((p: any) => ({ ...p, url: `/api/files/photo/${p.id}`, thumb: `/api/files/thumb/${p.id}` })), total: total.results[0].n };
 }
 const thumbKey = (id: string) => `thumbs/${id}.jpg`;
+
+/** Keeps a recording first. Turning it into text is a second request, so closing the page cannot lose what was said. */
+async function addVoice(req: Request, env: Env, date: string | null) {
+  if (!isDate(date) || date > addDays(localDate(env.TIMEZONE), 1)) throw new HttpError(400, "bad_date");
+  const audio = await upload(req, 5, "audio"), id = crypto.randomUUID(), file_key = `voice/${id}.wav`;
+  await putFile(env, file_key, audio.mime, audio.bytes);
+  await env.DB.prepare("INSERT INTO voice_notes (id, date, file_key, mime, created_at) VALUES (?,?,?,?,?)").bind(id, date, file_key, audio.mime, new Date().toISOString()).run();
+  return { id };
+}
+async function readVoice(env: Env, id: string) {
+  const row = await env.DB.prepare("SELECT file_key, mime FROM voice_notes WHERE id = ?").bind(id).first<{ file_key: string; mime: string }>(), file = row && (await load(env, row));
+  if (!file) throw new HttpError(404, "not_found");
+  let heard: any = null, error: string | null = null;
+  try { heard = await hearNote(env, file); if (!heard.transcript) { heard = null; error = "no_speech"; } } catch (e) { error = errCode(e); }
+  await env.DB.prepare("UPDATE voice_notes SET heard = ?, error = ? WHERE id = ?").bind(heard && JSON.stringify(heard), error, id).run();
+  return { heard, error };
+}
 
 /** Has the AI read a stored photo: right after the upload, or again after a failure. */
 async function rereadPhoto(env: Env, id: string, lang: string) {
@@ -242,7 +261,7 @@ async function saveReport(env: Env, id: string, b: any) {
   return { id };
 }
 
-async function remove(env: Env, table: "photos" | "lab_reports", id: string) {
+async function remove(env: Env, table: "photos" | "lab_reports" | "voice_notes", id: string) {
   const row = await env.DB.prepare(`SELECT file_key FROM ${table} WHERE id = ?`).bind(id).first<{ file_key: string | null }>();
   if (!row) throw new HttpError(404, "not_found");
   await env.DB.batch([...(table === "lab_reports" ? [env.DB.prepare("DELETE FROM lab_results WHERE report_id = ?").bind(id)] : []), env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id)]);
@@ -283,7 +302,8 @@ async function api(req: Request, env: Env): Promise<Response> {
     }
     case "POST photos": return Response.json(b ? await rereadPhoto(env, b, url.searchParams.get("lang") ?? "zh") : await addPhoto(req, env, url));
     // The recording is read once and never stored; the owner checks the text before saving it.
-    case "POST voice": { const audio = await upload(req, 5, "audio"); return Response.json(b === "vet" ? await hearVet(env, audio) : await hearNote(env, audio)); }
+    case "POST voice": return Response.json(b === "vet" ? await hearVet(env, await upload(req, 5, "audio")) : b ? await readVoice(env, b) : await addVoice(req, env, url.searchParams.get("date")));
+    case "DELETE voice": await remove(env, "voice_notes", b); break;
     case "PUT photos": { // the owner's correction of a face score
       const face = faceScore((await json()).parts);
       if (!face) throw new HttpError(400, "bad_face");
@@ -308,7 +328,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     case "GET files": {
       const small = b === "thumb" ? await getFile(env, thumbKey(c ?? "")) : null;
       if (small) return new Response(small, { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=604800" } });
-      const row = await env.DB.prepare(`SELECT file_key, mime FROM ${b === "photo" || b === "thumb" ? "photos" : "lab_reports"} WHERE id = ?`).bind(c ?? "").first<{ file_key: string | null; mime: string }>();
+      const row = await env.DB.prepare(`SELECT file_key, mime FROM ${b === "photo" || b === "thumb" ? "photos" : b === "voice" ? "voice_notes" : "lab_reports"} WHERE id = ?`).bind(c ?? "").first<{ file_key: string | null; mime: string }>();
       const o = row?.file_key ? await getFile(env, row.file_key) : null;
       if (!o) throw new HttpError(404, "not_found");
       return new Response(o, { headers: { "content-type": row!.mime, "cache-control": "private, max-age=3600" } });

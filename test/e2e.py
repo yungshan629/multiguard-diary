@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).parent.parent; OUT = pathlib.Path(os.environ.get("SHOTS", tempfile.mkdtemp())); OUT.mkdir(exist_ok=True, parents=True)
 PORT, BASE, PASS = 8791, "http://localhost:8791", "test-passcode-123"
-seen, mode = [], {"fail": False, "models": set(), "blood": set(), "new": None, "lab": None, "face": "calm", "vet": 0, "printed": True, "pages": None, "second": None, "order": set()}
+seen, mode = [], {"fail": False, "models": set(), "blood": set(), "new": None, "lab": None, "slow": False, "face": "calm", "vet": 0, "printed": True, "pages": None, "second": None, "order": set()}
 VOICE = dict(transcript="今天吃得比較少，早上吐了一次。", appetite="less", activity="not_mentioned", tags=["vomiting", "made_up"])
 LAB = {"is_lab_report": True, "report_date": "2026-07-22", "clinic": "Test Vets", "results": [
   dict(code="CREA", name="CREA", qualifier="", value=158, unit="umol/L", ref_low=71, ref_high=212, flag="normal"),
@@ -20,6 +20,7 @@ class Stub(BaseHTTPRequestHandler):
         b = json.loads(self.rfile.read(int(self.headers["content-length"]))); seen.append(b)
         model = self.path.split("/")[-1].split(":")[0]; mode["models"].add(model); q = b["generationConfig"]["responseFormat"]["text"]["schema"]["properties"]
         if "results" in q or "has_interpretation" in q: mode["blood"].add(model)
+        if mode["slow"]: time.sleep(4)
         if mode["fail"] == "main" and "3.8" in self.path: self.send_response(503); self.end_headers(); return
         if mode["fail"] is True: self.send_response(503); self.end_headers(); return
         p = b["generationConfig"]["responseFormat"]["text"]["schema"]["properties"]; imgs = [x["inlineData"]["data"] for x in b["contents"][0]["parts"] if "inlineData" in x]
@@ -67,13 +68,26 @@ try:
         pg.goto(BASE + "/app"); pg.fill("#pc", "wrong"); pg.click("form .btn"); pg.locator("#toast:not(:empty)").wait_for(); ok("不正確" in pg.inner_text("#toast"), "wrong passcode refused")
         pg.fill("#pc", PASS); pg.click("form .btn"); pg.wait_for_selector(".capture"); ok("第 1 天" in pg.inner_text("main"), "sign in, first weigh-in requested"); shot("app-empty")
         ok(ctx.request.fetch(BASE + "/api/settings", method="PUT", headers={"origin": "https://evil.example"}, data={"cat_name": "x"}).status == 403, "cross-site write refused")
-        # voice fills the form, owner saves
-        pg.click(".capture button"); time.sleep(1.5); shot("app-recording"); pg.click(".capture button"); pg.locator(".state", has_text="已根據錄音填好").wait_for()
+        # a recording is kept first, then written into the diary by itself
+        state = lambda: api("GET", "/api/state").json()
+        def until(f, n=60):
+            for _ in range(n):
+                if f(): return True
+                time.sleep(.25)
+            return False
+        speak = lambda: (pg.click(".capture button"), time.sleep(1.5), pg.click(".capture button"))
+        pg.click(".capture button"); time.sleep(1.5); shot("app-recording"); pg.click(".capture button"); ok(until(lambda: state()["logs"] and "吐了一次" in state()["logs"][0]["note"]), "spoken note reaches the diary without a save button")
         a0 = seen[-1]["contents"][0]["parts"][1]["inlineData"]; raw = base64.b64decode(a0["data"]); ok(a0["mimeType"] == "audio/wav" and raw[:4] == b"RIFF" and len(raw) > 20000, "recording sent as WAV")
-        ok(not api("GET", "/api/state").json()["logs"], "nothing saved before the owner confirms"); ok("吐了一次" in pg.input_value("#n") and pg.inner_text('.pick button[aria-pressed=true]') == "少一點", "words and answers filled in")
-        pg.fill("#w", "4.12"); shot("app-log"); pg.click("form .btn"); pg.locator("#toast", has_text="已儲存").wait_for()
-        st = api("GET", "/api/state").json(); L = st["logs"][0]; ok(L["weight_kg"] == 4.12 and L["appetite"] == 1 and L["activity"] is None and L["tags"] == ["vomiting"], "day saved, unknown tag dropped")
-        api("PUT", "/api/logs/" + L["date"], data={"activity": 2}); L2 = api("GET", "/api/state").json()["logs"][0]; ok(L2["weight_kg"] == 4.12 and L2["activity"] == 2 and L2["note"] == L["note"], "one tap does not overwrite the rest")
+        ok(until(lambda: not state()["voice"]), "recording deleted once it is written down"); ok("吐了一次" in pg.input_value("#n") and pg.inner_text('.pick button[aria-pressed=true]') == "少一點", "words and answers shown")
+        pg.fill("#w", "4.12"); pg.locator("#w").blur(); shot("app-log"); ok(until(lambda: state()["logs"][0]["weight_kg"] == 4.12), "weight saves itself")
+        st = state(); L = st["logs"][0]; ok(L["weight_kg"] == 4.12 and L["appetite"] == 1 and L["activity"] is None and L["tags"] == ["vomiting"], "day saved, unknown tag dropped")
+        # typed words survive a page that closes at once
+        pg.fill("#n", L["note"] + "\n打字補充"); pg.reload(); pg.wait_for_selector("#n"); ok(until(lambda: "打字補充" in state()["logs"][0]["note"], 12) , "typing survives an immediate reload")
+        # the AI is down while speaking: the recording waits, and the next visit finishes the job
+        mode["fail"] = True; speak(); pg.locator(".voice audio").wait_for(timeout=40000); shot("app-voice-waiting"); ok(state()["voice"][0]["error"] and api("GET", state()["voice"][0]["url"]).ok, "recording kept while the AI is down"); mode["fail"] = False
+        pg.locator(".voice").get_by_role("button", name="重新讀取").click(); ok(until(lambda: not state()["voice"]) and state()["logs"][0]["note"].count("吐了一次") == 1, "written down later, and not twice")
+        speak_id = None; mode["slow"] = True; speak(); until(lambda: state()["voice"]); pg.goto("about:blank"); mode["slow"] = False; ok(len(state()["voice"]) == 1, "page closed mid-reading leaves the recording"); pg.goto(BASE + "/app"); pg.wait_for_selector(".capture"); ok(until(lambda: not state()["voice"]), "next visit finishes it")
+        L = state()["logs"][0]; api("PUT", "/api/logs/" + L["date"], data={"activity": 2}); L2 = api("GET", "/api/state").json()["logs"][0]; ok(L2["weight_kg"] == 4.12 and L2["activity"] == 2 and L2["note"] == L["note"], "one tap does not overwrite the rest")
         ok(api("PUT", "/api/logs/" + L["date"], data={"appetite": 9}).status == 400 and api("PUT", "/api/logs/" + L["date"], data={"nope); DROP": 1}).status == 400, "bad input refused")
         # photos: first one becomes the reference, later ones are compared blind
         def jpeg(seed): return base64.b64decode(pg.evaluate("async s=>{const c=document.createElement('canvas');c.width=3000;c.height=2000;const x=c.getContext('2d');x.fillStyle='hsl('+s*40+',40%,50%)';x.fillRect(0,0,3000,2000);const b=await new Promise(r=>c.toBlob(r,'image/jpeg'));return btoa(String.fromCharCode(...new Uint8Array(await b.arrayBuffer())))}", seed))
